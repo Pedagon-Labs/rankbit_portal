@@ -140,7 +140,7 @@ function App() {
       if (!active) return;
       const now = apiNow();
       for (const a of profiles[active]?.attempts ?? [])
-        if (!a.finished && a.deadline !== undefined && a.deadline <= now)
+        if (!a.finished && typeof a.deadline === "number" && a.deadline <= now)
           submitExpired(a.id, now);
     };
     sweep();

@@ -14,18 +14,16 @@ export class HttpError extends Error {
   }
 }
 const noAttempt = () => new HttpError(404, "Assessment unavailable.");
-export const publicAttempt = (attempt) =>
-  !attempt.result
-    ? attempt
-    : {
-        ...attempt,
-        result: {
-          ...attempt.result,
-          rows: attempt.result.rows.map(
-            ({ acceptedAnswersUsed, ...row }) => row,
-          ),
-        },
-      };
+export const publicAttempt = (attempt) => {
+  const { deadline, result, config, ...base } = attempt;
+  const { minutes, ...configuration } = config;
+  return {
+    ...base,
+    config: { ...configuration, ...(typeof minutes === "number" ? { minutes } : {}) },
+    ...(typeof deadline === "number" ? { deadline } : {}),
+    ...(result ? {result: {...result, rows: result.rows.map(({acceptedAnswersUsed, ...row})=>row)}} : {}),
+  };
+};
 const reviewed = (doc) => ({
   ...doc.meta,
   html: doc.html,
@@ -76,7 +74,7 @@ export function attemptService(db) {
         {
           owner,
           "attempt.finished": { $exists: false },
-          "attempt.deadline": { $lte: now() },
+          "attempt.deadline": { $type: "number", $lte: now() },
         },
         { projection: { _id: 1 } },
       )
@@ -182,7 +180,7 @@ export function attemptService(db) {
       if (!doc) throw noAttempt();
       if (
         !doc.attempt.finished &&
-        doc.attempt.deadline !== undefined &&
+        typeof doc.attempt.deadline === "number" &&
         doc.attempt.deadline <= now()
       )
         return publicAttempt(
@@ -195,7 +193,7 @@ export function attemptService(db) {
       return publicAttempt(
         await mutate(owner, id, async (a) => {
           if (a.finished !== undefined) return a;
-          if (a.deadline !== undefined && a.deadline <= at)
+          if (typeof a.deadline === "number" && a.deadline <= at)
             return complete(a, at);
           if (input.index !== undefined) return transition(a, input.index, at);
           if (!a.config.ids.includes(input.questionId))

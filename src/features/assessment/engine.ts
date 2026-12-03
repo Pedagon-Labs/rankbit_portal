@@ -68,13 +68,13 @@ export function createAttempt(
     config,
     started: now,
     entered: now,
-    deadline: config.minutes ? now + config.minutes * 60000 : undefined,
+    ...(config.minutes ? { deadline: now + config.minutes * 60000 } : {}),
     index: 0,
     responses: { [config.ids[0]]: { visited: true, ms: 0 } },
   };
 }
 export const expired = (a: Attempt, now: number) =>
-  a.deadline !== undefined && now >= a.deadline;
+  typeof a.deadline === "number" && now >= a.deadline;
 export function questionRule(
   question: Question,
   scheme: Configuration["marking"],
@@ -162,12 +162,12 @@ export function response(
   a: Attempt,
   patch: { value?: string; review?: boolean; checked?: string },
   now: number,
+  id = a.config.ids[a.index],
 ) {
-  if (a.finished !== undefined || expired(a, now)) return a;
-  const id = a.config.ids[a.index];
+  if (a.finished !== undefined || expired(a, now) || !a.config.ids.includes(id)) return a;
   return {
     ...a,
-    responses: { ...a.responses, [id]: { ...a.responses[id], ...patch } },
+    responses: { ...a.responses, [id]: { ...(a.responses[id] ?? { ms: 0, visited: true }), ...patch } },
   };
 }
 export function wasAnswered(row: { outcome: Outcome; answered?: boolean }) {

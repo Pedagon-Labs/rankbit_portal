@@ -260,21 +260,22 @@ export function move(id: string, n: number) {
 }
 export function saveResponse(
   id: string,
+  questionId: string,
   patch: Parameters<typeof response>[1],
 ) {
   if (submissions.has(id)) return;
   const state = usePortal.getState();
   if (!usingApi)
-    return state.updateAttempt(id, (a) => response(a, patch, Date.now()));
+    return state.updateAttempt(id, (a) => response(a, patch, Date.now(), questionId));
   const a = current(state)?.attempts.find((a) => a.id === id);
-  if (!a || a.finished || (a.deadline !== undefined && a.deadline <= apiNow()))
-    return;
-  const change: Change = { questionId: a.config.ids[a.index] };
+  if (!a || a.finished || !a.config.ids.includes(questionId) ||
+      (typeof a.deadline === "number" && a.deadline <= apiNow())) return;
+  const change: Change = { questionId };
   if ("value" in patch) change.value = patch.value ?? null;
   if (patch.review !== undefined) change.review = patch.review;
   if (patch.checked !== undefined) change.check = true;
   if (!change.check)
-    state.updateAttempt(id, (a) => response(a, patch, apiNow()));
+    state.updateAttempt(id, (a) => response(a, patch, apiNow(), questionId));
   queueChange(id, change);
 }
 export function submitExpired(id: string, now: number) {

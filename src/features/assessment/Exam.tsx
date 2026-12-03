@@ -175,7 +175,7 @@ function Workspace({ attempt: a }: { attempt: Attempt }) {
   function update(value?: string) {
     setDraft(undefined);
     setError("");
-    saveResponse(a.id, { value, checked: undefined });
+    saveResponse(a.id, id, { value, checked: undefined });
   }
   function validate() {
     if (
@@ -196,7 +196,7 @@ function Workspace({ attempt: a }: { attempt: Attempt }) {
   function changeNumber(value: string) {
     setDraft({ id, value });
     setError("");
-    saveResponse(a.id, {
+    saveResponse(a.id, id, {
       value: validNumber(value, rule.integer) ? value : undefined,
       checked: undefined,
     });
@@ -364,7 +364,7 @@ function Workspace({ attempt: a }: { attempt: Attempt }) {
                     className="button secondary"
                     disabled={!r.value}
                     onClick={() => {
-                      if (validate()) saveResponse(a.id, { checked: r.value });
+                      if (validate()) saveResponse(a.id, id, { checked: r.value });
                     }}
                   >
                     Check answer
@@ -426,7 +426,7 @@ function Workspace({ attempt: a }: { attempt: Attempt }) {
             <button
               className="button secondary"
               aria-pressed={Boolean(r.review)}
-              onClick={() => saveResponse(a.id, { review: !r.review })}
+              onClick={() => saveResponse(a.id, id, { review: !r.review })}
             >
               <Flag size={15} />{" "}
               {r.review ? "Remove review flag" : "Mark for review"}
@@ -436,7 +436,7 @@ function Workspace({ attempt: a }: { attempt: Attempt }) {
               disabled={a.index === a.config.ids.length - 1}
               onClick={() => {
                 if (validate()) {
-                  saveResponse(a.id, { review: true });
+                  saveResponse(a.id, id, { review: true });
                   go(a.index + 1);
                 }
               }}
@@ -602,6 +602,7 @@ function NumberInput({
         type="text"
         value={value}
         onChange={(e) => change(e.target.value)}
+        onKeyDown={(e) => { if (e.key === "Enter") e.preventDefault(); }}
       />
     </label>
   );

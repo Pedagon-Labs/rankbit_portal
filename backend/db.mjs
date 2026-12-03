@@ -4,6 +4,7 @@ export async function connect(env = process.env) {
   if (!env.MONGODB_URI || !env.MONGODB_DB)
     throw new Error("Set MONGODB_URI and MONGODB_DB.");
   const client = new MongoClient(env.MONGODB_URI, {
+    ignoreUndefined: true,
     maxPoolSize: 15,
     serverSelectionTimeoutMS: 5000,
   });
