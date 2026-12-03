@@ -1,0 +1,7 @@
+node_modules
+dist
+.rankbit-mock-build
+.env*
+!.env.example
+*.log
+data/

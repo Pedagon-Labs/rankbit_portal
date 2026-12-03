@@ -1,0 +1,155 @@
+import { lazy, Suspense, useEffect } from "react";
+
+import {
+  createBrowserRouter,
+  createRoutesFromElements,
+  Navigate,
+  Outlet,
+  Route,
+  RouterProvider,
+  useLocation,
+} from "react-router-dom";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { submitExpired, usePortal } from "../stores/portal";
+import { useCatalogue } from "../hooks/data";
+
+const Shell = lazy(() => import("../components/layout/Shell"));
+const Auth = lazy(() => import("../features/authentication/Auth"));
+const Overview = lazy(() => import("../features/dashboard/Overview"));
+const Papers = lazy(() => import("../features/papers/Papers"));
+const Practice = lazy(() => import("../features/practice/Practice"));
+const Exam = lazy(() => import("../features/assessment/Exam"));
+const Report = lazy(() => import("../features/reports/Report"));
+const Revision = lazy(() => import("../features/revision/Revision"));
+const Analytics = lazy(() => import("../features/analytics/Analytics"));
+const History = lazy(() => import("../features/reports/History"));
+const Account = lazy(() => import("../features/settings/Account"));
+const client = new QueryClient({
+  defaultOptions: { queries: { staleTime: Infinity, retry: false } },
+});
+function Protected() {
+  const active = usePortal((s) => s.active);
+  const loc = useLocation();
+  const catalogue = useCatalogue(!!active);
+  if (active && catalogue.isPending)
+    return (
+      <p className="loading" role="status">
+        Loading paper catalogue…
+      </p>
+    );
+  if (active && catalogue.isError)
+    return (
+      <main className="loading">
+        <h1>Unable to load the paper catalogue</h1>
+        <p>Check that the local data directory is available.</p>
+        <button
+          className="button primary"
+          onClick={() => void catalogue.refetch()}
+        >
+          Retry
+        </button>
+      </main>
+    );
+  return active ? (
+    <Outlet />
+  ) : (
+    <Navigate to="/login" state={{ from: loc.pathname + loc.search + loc.hash }} replace />
+  );
+}
+const router = createBrowserRouter(
+  createRoutesFromElements(
+    <Route
+      element={
+        <Suspense
+          fallback={
+            <p className="loading" role="status">
+              Loading workspace…
+            </p>
+          }
+        >
+          <Outlet />
+        </Suspense>
+      }
+    >
+      <Route path="/login" element={<Auth key="login" />} />
+      <Route path="/signup" element={<Auth key="signup" />} />
+      <Route path="/forgot-password" element={<Auth key="forgot" />} />
+      <Route element={<Protected />}>
+        <Route path="/assessment/:id" element={<Exam />} />
+        <Route element={<Shell />}>
+          <Route index element={<Overview />} />
+          <Route path="/papers/:id?" element={<Papers />} />
+          <Route path="/practice" element={<Practice key="practice" />} />
+          <Route path="/custom" element={<Practice key="custom" custom />} />
+          <Route path="/history" element={<History />} />
+          <Route path="/reports/:id" element={<Report />} />
+          <Route
+            path="/bookmarks"
+            element={<Revision key="bookmarks" kind="bookmarks" />}
+          />
+          <Route
+            path="/mistakes"
+            element={<Revision key="mistakes" kind="mistakes" />}
+          />
+          <Route
+            path="/weak-chapters"
+            element={<Revision key="weak" kind="weak" />}
+          />
+          <Route path="/analytics" element={<Analytics />} />
+          <Route
+            path="/subscription"
+            element={<Account key="subscription" page="subscription" />}
+          />
+          <Route
+            path="/settings"
+            element={<Account key="settings" page="settings" />}
+          />
+          <Route
+            path="/support"
+            element={<Account key="support" page="support" />}
+          />
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Route>
+      </Route>
+    </Route>,
+  ),
+);
+function App() {
+  const theme = usePortal((s) => s.theme);
+  useEffect(() => {
+    const media = matchMedia("(prefers-color-scheme: dark)");
+    const update = () => {
+      document.documentElement.dataset.theme =
+        theme === "system" ? (media.matches ? "dark" : "light") : theme;
+    };
+    update();
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, [theme]);
+  useEffect(() => {
+    const sweep = () => {
+      const { active, profiles } = usePortal.getState();
+      if (!active) return;
+      const now = Date.now();
+      for (const a of profiles[active]?.attempts ?? [])
+        if (!a.finished && a.deadline !== undefined && a.deadline <= now)
+          submitExpired(a.id, now);
+    };
+    sweep();
+    const timer = window.setInterval(sweep, 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+  return (
+    <>
+      {import.meta.env.PROD && <div className="hosted-preview">Demo preview · Sample papers and simulated accounts. Progress stays in this browser.</div>}
+      <RouterProvider router={router} />
+    </>
+  );
+}
+export default function MockPortal() {
+  return (
+    <QueryClientProvider client={client}>
+      <App />
+    </QueryClientProvider>
+  );
+}
