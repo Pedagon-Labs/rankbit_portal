@@ -139,7 +139,7 @@ export default function Report() {
           <button
             className="button primary"
             disabled={!canStudy(profile)}
-            onClick={() => navigate("/assessment/" + start(attempt.config))}
+            onClick={async () => {const id=await start(attempt.config);if(id)navigate("/assessment/"+id);}}
           >
             Reattempt
           </button>
@@ -266,7 +266,7 @@ export default function Report() {
         {!review.length && <Empty>No questions match your filters.</Empty>}
         {review.slice(0, limit).map((r) => (
           <article id={"review-" + r.id} className="review-card" key={r.id}>
-            <ReviewContent id={r.id}>
+            <ReviewContent id={r.id} attempt={attempt.id}>
             {(q) => (<>
                 <div className="row between">
                   <div>

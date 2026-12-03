@@ -9,6 +9,7 @@ import {
   AnswerKey,
   Explanation,
 } from "../../components/assessment/QuestionContent";
+import { apiNow, usingApi } from "../../services/api";
 import { questionById } from "../../services/catalogue";
 import { useQuestion, useReviewedQuestion } from "../../hooks/data";
 import {
@@ -68,7 +69,8 @@ function Workspace({ attempt: a }: { attempt: Attempt }) {
   const [submissionError, setSubmissionError] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [draft, setDraft] = useState<{ id: string; value: string }>();
-  const now = useNow(500);
+  const localNow = useNow(500);
+  const now = usingApi ? apiNow() : localNow;
   const allowExit = useRef(false);
   const blocker = useBlocker(
     ({ currentLocation, nextLocation }) =>
@@ -131,17 +133,17 @@ function Workspace({ attempt: a }: { attempt: Attempt }) {
     a.config.mode === "practice" &&
     r.checked !== undefined &&
     r.checked === r.value;
-  const review = useReviewedQuestion(id, showingCheck);
+  const review = useReviewedQuestion(id, showingCheck, a.id);
   const checked = showingCheck ? review.data : undefined;
   const grade = checked
     ? outcome(checked, r.value, a.config.marking)
     : undefined;
   const rule = q ? questionRule(q, a.config.marking) : a.config.marking.numerical;
-  async function complete() {
+  async function complete(automatic=false) {
     setSubmitting(true);
     setSubmissionError("");
     try {
-      await submit(a.id);
+      await submit(a.id,automatic);
     } catch {
       setSubmissionError("Submission could not be saved. Try again.");
     } finally {
@@ -153,7 +155,7 @@ function Workspace({ attempt: a }: { attempt: Attempt }) {
       navigate("/reports/" + a.id, { replace: true });
       return;
     }
-    if (expired(a, now) && !submitting && !submissionError) void complete();
+    if (expired(a, now) && !submitting && !submissionError) void complete(true);
   }, [a, now, navigate]);
   useEffect(() => {
     if (a.finished !== undefined) return;

@@ -147,8 +147,8 @@ function Details({ paper }: { paper: Paper }) {
     (a) => a.config.sourceId === paper.id && !a.finished,
   );
   const eligible = canStudy(profile);
-  function begin(mode: "exam" | "practice") {
-    const id = start({
+  async function begin(mode: "exam" | "practice") {
+    const id = await start({
       title,
       source: "paper",
       sourceId: paper.id,
@@ -157,7 +157,7 @@ function Details({ paper }: { paper: Paper }) {
       minutes: mode === "exam" || timer ? paper.minutes : undefined,
       marking: paper.marking,
     });
-    navigate("/assessment/" + id);
+    if(id)navigate("/assessment/" + id);
   }
   return (
     <>

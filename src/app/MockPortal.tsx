@@ -10,7 +10,8 @@ import {
   useLocation,
 } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { submitExpired, usePortal } from "../stores/portal";
+import { restoreProfile, retrySaves, submitExpired, usePortal } from "../stores/portal";
+import { apiNow, usingApi } from "../services/api";
 import { useCatalogue } from "../hooks/data";
 
 const Shell = lazy(() => import("../components/layout/Shell"));
@@ -116,6 +117,13 @@ const router = createBrowserRouter(
 );
 function App() {
   const theme = usePortal((s) => s.theme);
+  const restoring = usePortal((s) => s.restoring);
+  const issue = usePortal((s) => s.issue);
+  useEffect(() => {
+    void restoreProfile().catch(() => undefined);
+    window.addEventListener("online",retrySaves);
+    return () => window.removeEventListener("online",retrySaves);
+  }, []);
   useEffect(() => {
     const media = matchMedia("(prefers-color-scheme: dark)");
     const update = () => {
@@ -130,7 +138,7 @@ function App() {
     const sweep = () => {
       const { active, profiles } = usePortal.getState();
       if (!active) return;
-      const now = Date.now();
+      const now = apiNow();
       for (const a of profiles[active]?.attempts ?? [])
         if (!a.finished && a.deadline !== undefined && a.deadline <= now)
           submitExpired(a.id, now);
@@ -141,8 +149,14 @@ function App() {
   }, []);
   return (
     <>
-      {import.meta.env.PROD && <div className="hosted-preview">Demo preview · Sample papers and simulated accounts. Progress stays in this browser.</div>}
-      <RouterProvider router={router} />
+      {import.meta.env.PROD && !usingApi && <div className="hosted-preview">Demo preview · Sample papers and simulated accounts. Progress stays in this browser.</div>}
+      {issue && <div className="hosted-preview" role="alert">{issue}{" "}
+        {usingApi && <button className="text-button" onClick={() => {
+          if(usePortal.getState().active)retrySaves(); else void restoreProfile().catch(()=>undefined);
+        }}>Retry connection</button>}
+        {" "}<button className="text-button" onClick={()=>usePortal.setState({issue:undefined})}>Dismiss</button>
+      </div>}
+      {restoring ? <p className="loading" role="status">Connecting to Rankbit…</p> : <RouterProvider router={router} />}
     </>
   );
 }

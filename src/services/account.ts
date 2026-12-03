@@ -1,3 +1,4 @@
+import { api, usingApi } from "./api";
 import { usePortal } from "../stores/portal";
 import type { User } from "../types";
 import type { AuthService } from "./contracts";
@@ -15,6 +16,7 @@ export function demoUser() {
 }
 export const mockAccount: AuthService & { google(): User } = {
   async signIn(email: string, password: string) {
+    if(usingApi)return api<User>("/api/auth/login","POST",{email,password});
     const user =
       usePortal.getState().profiles[email.trim().toLowerCase()]?.user;
     if (!user || password.length < 6)
@@ -23,7 +25,8 @@ export const mockAccount: AuthService & { google(): User } = {
       );
     return user;
   },
-  async signUp(name: string, email: string, _password: string) {
+  async signUp(name: string, email: string, password: string) {
+    if(usingApi)return api<User>("/api/auth/register","POST",{name,email,password,consent:true});
     const id = email.trim().toLowerCase();
     if (!name.trim()) throw new Error("Enter your name.");
     if (usePortal.getState().profiles[id])

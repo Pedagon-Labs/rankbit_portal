@@ -1,7 +1,8 @@
 import { useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { Head } from "../../components/ui";
-import { usePortal, useProfile } from "../../stores/portal";
+import { api, usingApi } from "../../services/api";
+import { saveProfile, usePortal, useProfile } from "../../stores/portal";
 import type { Subscription } from "../../types";
 import { access, accessLabel, useNow } from "../subscriptions/access";
 export default function Account({
@@ -16,19 +17,21 @@ export default function Account({
 function Settings() {
   const profile = useProfile()!;
   const { user } = profile;
-  const { theme, setTheme, login, logout } = usePortal();
+  const { theme, setTheme, logout } = usePortal();
   const [name, setName] = useState(user.name);
   const [target, setTarget] = useState(user.target);
   const [timer, setTimer] = useState(user.practiceTimer ?? false);
   const [message, setMessage] = useState("");
-  function save(e: FormEvent) {
+  async function save(e: FormEvent) {
     e.preventDefault();
     if (!name.trim()) {
       setMessage("Enter your name.");
       return;
     }
-    login({ ...user, name: name.trim(), target, practiceTimer: timer });
-    setMessage("Settings saved.");
+    try{
+      await saveProfile({ ...user, name: name.trim(), target, practiceTimer: timer });
+      setMessage("Settings saved.");
+    }catch(error){setMessage(error instanceof Error?error.message:"Unable to save settings.");}
   }
   return (
     <>
@@ -153,12 +156,10 @@ function SubscriptionPage() {
               {p.id === "institution" && <small> / seat</small>}
             </p>
             <p>{p.detail}</p>
-            <button
-              className="button secondary"
-              onClick={() => showCheckout(p.id)}
-            >
+            {usingApi && p.id==="institution" ? <Link className="button secondary" to="/support">Contact support</Link> :
+            <button className="button secondary" onClick={() => showCheckout(p.id)}>
               {p.id === "institution" ? "Simulate membership" : "Mock checkout"}
-            </button>
+            </button>}
           </article>
         ))}
       </div>
@@ -170,8 +171,7 @@ function SubscriptionPage() {
               : "Mock checkout"}
           </h2>
           <p>
-            This simulator changes access on this browser. No payment
-            information is collected.
+            {usingApi ? "This checkout is simulated. It does not charge or unlock access." : "This simulator changes access on this browser. No payment information is collected."}
           </p>
           <div className="filters">
             {plan !== "institution" && (
@@ -189,14 +189,10 @@ function SubscriptionPage() {
                 </select>
               </label>
             )}
-            <label className="check">
-              <input
-                type="checkbox"
-                checked={expired}
-                onChange={(e) => setExpired(e.target.checked)}
-              />
+            {!usingApi && <label className="check">
+              <input type="checkbox" checked={expired} onChange={(e)=>setExpired(e.target.checked)}/>
               Simulate expired access
-            </label>
+            </label>}
           </div>
           <div className="row wrap">
             <button
@@ -254,9 +250,15 @@ function Support() {
         </section>
         <form
           className="panel stack"
-          onSubmit={(e) => {
+          onSubmit={async (e) => {
             e.preventDefault();
             try {
+              if(usingApi){
+                await api("/api/feedback","POST",{message:message.trim()});
+                setMessage("");
+                setFeedbackStatus("Feedback submitted.");
+                return;
+              }
               const previous: unknown = JSON.parse(localStorage.getItem("rankbit-feedback") ?? "[]");
               const messages = Array.isArray(previous) ? previous.filter(value => typeof value === "string") : [];
               localStorage.setItem("rankbit-feedback", JSON.stringify([...messages, message.trim()]));
@@ -280,7 +282,7 @@ function Support() {
             />
           </label>
           <button className="button primary" disabled={!message.trim()}>
-            Save local feedback
+            {usingApi ? "Send feedback" : "Save local feedback"}
           </button>
           {feedbackStatus && <p role="status">{feedbackStatus}</p>}
         </form>

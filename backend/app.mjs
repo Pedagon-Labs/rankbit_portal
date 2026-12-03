@@ -1,0 +1,313 @@
+import express from "express";
+import helmet from "helmet";
+import { rateLimit } from "express-rate-limit";
+import { z } from "zod";
+import { attemptService, HttpError, publicQuestion } from "./attempts.mjs";
+import {
+  authenticatedUser,
+  createSession,
+  matchesPassword,
+  newAccount,
+  passwordRecord,
+  publicUser,
+  removeSession,
+} from "./auth.mjs";
+const day = 86400000;
+const identifier = z.string().min(1).max(140);
+const email = z.email().max(254).trim().toLowerCase();
+const loginSchema = z.object({ email, password: z.string().min(1).max(128) });
+const registerSchema = loginSchema.extend({
+  name: z.string().trim().min(1).max(80),
+  password: z.string().min(10).max(128),
+  consent: z.literal(true),
+});
+const startSchema = z.object({
+  source: z.enum(["paper", "chapter", "custom"]),
+  sourceId: identifier.optional(),
+  mode: z.enum(["exam", "practice"]),
+  ids: z.array(identifier).max(180).default([]),
+  minutes: z.number().int().min(1).max(240).optional(),
+});
+const changeSchema = z.union([
+  z.strictObject({ index: z.number().int().min(0).max(179) }),
+  z
+    .strictObject({
+      questionId: identifier,
+      value: z.string().max(40).nullable().optional(),
+      review: z.boolean().optional(),
+      check: z.literal(true).optional(),
+    })
+    .refine(
+      (data) =>
+        data.value !== undefined ||
+        data.review !== undefined ||
+        data.check === true,
+    ),
+]);
+const check = (schema, value) => {
+  const result = schema.safeParse(value);
+  if (!result.success)
+    throw new HttpError(
+      400,
+      result.error.issues[0]?.message ?? "Invalid request.",
+    );
+  return result.data;
+};
+function limit(max, windowMs) {
+  return rateLimit({
+    limit: max,
+    windowMs,
+    standardHeaders: "draft-8",
+    legacyHeaders: false,
+    handler: (_req, res) =>
+      res.status(429).json({ error: "Too many requests. Try again later." }),
+  });
+}
+
+export function createApp({
+  db,
+  assets,
+  allowedOrigins,
+  secureCookies = true,
+  trustProxy = false,
+}) {
+  const app = express();
+  const users = db.collection("users");
+  const attempts = attemptService(db);
+  const origins = new Set(allowedOrigins);
+  let summary;
+  app.disable("x-powered-by");
+  if (trustProxy) app.set("trust proxy", "loopback");
+  app.use(helmet({ crossOriginResourcePolicy: { policy: "cross-origin" } }));
+  app.use((req, res, next) => {
+    const origin = req.get("origin");
+    if (origin && origins.has(origin)) {
+      res.vary("Origin");
+      res.set({
+        "Access-Control-Allow-Origin": origin,
+        "Access-Control-Allow-Credentials": "true",
+        "Access-Control-Allow-Headers": "Content-Type",
+        "Access-Control-Allow-Methods": "GET, POST, PATCH, OPTIONS",
+        "Access-Control-Expose-Headers": "X-Rankbit-Time",
+      });
+    }
+    if (origin && !origins.has(origin))
+      return res.status(403).json({ error: "Origin unavailable." });
+    if (req.method === "OPTIONS") return res.sendStatus(204);
+    if (
+      !["GET", "HEAD"].includes(req.method) &&
+      (!origin || !origins.has(origin))
+    )
+      return res.status(403).json({ error: "A trusted origin is required." });
+    next();
+  });
+  app.use(express.json({ limit: "32kb" }));
+  app.get("/health", async (_req, res) => {
+    await db.command({ ping: 1 });
+    const bank = await db
+      .collection("catalogue")
+      .findOne({ _id: "current" }, { projection: { _id: 1 } });
+    res
+      .status(bank ? 200 : 503)
+      .json({ status: bank ? "ready" : "bank_missing" });
+  });
+  app.get("/assets/images/:file", limit(1500, 60_000), async (req, res) => {
+    const image = await assets.find(req.params.file);
+    if (!image) throw new HttpError(404, "Image unavailable.");
+    res
+      .type(image.type)
+      .sendFile(image.path, { maxAge: "7d", immutable: true });
+  });
+  app.use("/api", limit(600, 60_000), (_req, res, next) => {
+    res.set({
+      "Cache-Control": "no-store",
+      "X-Rankbit-Time": String(Date.now()),
+    });
+    next();
+  });
+  const authLimit = limit(15, 15 * 60_000);
+  app.post("/api/auth/register", authLimit, async (req, res) => {
+    const input = check(registerSchema, req.body);
+    const account = newAccount(input, await passwordRecord(input.password));
+    try {
+      await users.insertOne(account);
+    } catch (error) {
+      if (error.code === 11000)
+        throw new HttpError(409, "An account already uses this email.");
+      throw error;
+    }
+    await createSession(db, req, res, account._id, secureCookies);
+    res.status(201).json(publicUser(account));
+  });
+  app.post("/api/auth/login", authLimit, async (req, res) => {
+    const input = check(loginSchema, req.body);
+    const account = await users.findOne({ email: input.email });
+    if (!(await matchesPassword(input.password, account?.password)))
+      throw new HttpError(401, "Email or password is incorrect.");
+    await createSession(db, req, res, account._id, secureCookies);
+    res.json(publicUser(account));
+  });
+  app.post("/api/auth/logout", async (req, res) => {
+    await removeSession(db, req, res, secureCookies);
+    res.json({ ok: true });
+  });
+  app.use("/api", async (req, _res, next) => {
+    req.user = await authenticatedUser(db, req);
+    if (!req.user) throw new HttpError(401, "Sign in to continue.");
+    next();
+  });
+
+  const access = (user) =>
+    user?.trialExpires
+      ? { plan: "trial", expiry: new Date(user.trialExpires).getTime() }
+      : undefined;
+  app.get("/api/profile", async (req, res) => {
+    res.json({
+      user: publicUser(req.user),
+      attempts: await attempts.list(req.user._id),
+      bookmarks: req.user.bookmarks ?? [],
+      subscription: access(req.user),
+      checkoutStatus: req.user.checkoutStatus,
+    });
+  });
+  app.patch("/api/profile", async (req, res) => {
+    const input = check(
+      z.strictObject({
+        name: z.string().trim().min(1).max(80),
+        target: z.enum(["January session", "April session"]),
+        practiceTimer: z.boolean(),
+      }),
+      req.body,
+    );
+    await users.updateOne({ _id: req.user._id }, { $set: input });
+    res.json(publicUser({ ...req.user, ...input }));
+  });
+  app.post("/api/trial", async (req, res) => {
+    await users.updateOne(
+      { _id: req.user._id, trialExpires: { $exists: false } },
+      { $set: { trialExpires: new Date(Date.now() + day) } },
+    );
+    res.json(
+      access(
+        await users.findOne(
+          { _id: req.user._id },
+          { projection: { trialExpires: 1 } },
+        ),
+      ),
+    );
+  });
+  app.post("/api/checkout", async (req, res) => {
+    const { status } = check(
+      z.object({ status: z.enum(["pending", "failed", "success"]) }),
+      req.body,
+    );
+    await users.updateOne(
+      { _id: req.user._id },
+      { $set: { checkoutStatus: status } },
+    );
+    res.json({ status });
+  });
+  app.post("/api/feedback", limit(10, 60 * 60_000), async (req, res) => {
+    const { message } = check(
+      z.object({ message: z.string().trim().min(1).max(2000) }),
+      req.body,
+    );
+    await db
+      .collection("feedback")
+      .insertOne({ userId: req.user._id, message, createdAt: new Date() });
+    res.status(201).json({ ok: true });
+  });
+  app.get("/api/catalogue", async (_req, res) => {
+    if (!summary || summary.until < Date.now()) {
+      const value = await db
+        .collection("catalogue")
+        .findOne({ _id: "current" }, { projection: { _id: 0, importedAt: 0 } });
+      if (!value) throw new HttpError(503, "The question bank is not ready.");
+      summary = { value, until: Date.now() + 60_000 };
+    }
+    res.json(summary.value);
+  });
+  app.get("/api/questions/:id", async (req, res) => {
+    const id = check(identifier, req.params.id);
+    const doc = await db
+      .collection("questions")
+      .findOne(
+        { _id: id },
+        { projection: { meta: 1, html: 1, options: 1, optionLabels: 1 } },
+      );
+    if (!doc) throw new HttpError(404, "Question unavailable.");
+    res.json(publicQuestion(doc));
+  });
+  app.get("/api/questions/:id/review", async (req, res) => {
+    const id = check(identifier, req.params.id);
+    const attemptId =
+      req.query.attempt === undefined
+        ? undefined
+        : check(z.uuid(), req.query.attempt);
+    res.json(await attempts.review(req.user._id, id, attemptId));
+  });
+  app.get("/api/attempts", async (req, res) =>
+    res.json(await attempts.list(req.user._id)),
+  );
+  app.post("/api/attempts", limit(30, 60_000), async (req, res) =>
+    res
+      .status(201)
+      .json(await attempts.start(req.user, check(startSchema, req.body))),
+  );
+  app.get("/api/attempts/:id", async (req, res) =>
+    res.json(await attempts.get(req.user._id, check(z.uuid(), req.params.id))),
+  );
+  app.patch("/api/attempts/:id", async (req, res) =>
+    res.json(
+      await attempts.change(
+        req.user._id,
+        check(z.uuid(), req.params.id),
+        check(changeSchema, req.body),
+      ),
+    ),
+  );
+  app.post("/api/attempts/:id/submit", async (req, res) =>
+    res.json(
+      await attempts.submit(req.user._id, check(z.uuid(), req.params.id)),
+    ),
+  );
+  app.patch("/api/bookmarks/:id", async (req, res) => {
+    const id = check(identifier, req.params.id);
+    const { saved } = check(z.object({ saved: z.boolean() }), req.body);
+    if (
+      saved &&
+      !(await db
+        .collection("questions")
+        .findOne({ _id: id }, { projection: { _id: 1 } }))
+    )
+      throw new HttpError(404, "Question unavailable.");
+    const account = await users.findOneAndUpdate(
+      { _id: req.user._id },
+      saved ? { $addToSet: { bookmarks: id } } : { $pull: { bookmarks: id } },
+      { returnDocument: "after", projection: { bookmarks: 1 } },
+    );
+    res.json(account.bookmarks ?? []);
+  });
+  app.use((_req, res) => res.status(404).json({ error: "Route unavailable." }));
+  app.use((error, _req, res, next) => {
+    if (res.headersSent) return next(error);
+    const status =
+      error instanceof HttpError
+        ? error.status
+        : error.status === 400 || error.status === 413
+          ? error.status
+          : 500;
+    if (status === 500) console.error(error.name, error.code ?? "");
+    res
+      .status(status)
+      .json({
+        error:
+          status === 500
+            ? "Server error. Try again."
+            : error instanceof HttpError
+              ? error.message
+              : "Invalid request.",
+      });
+  });
+  return app;
+}

@@ -15,10 +15,11 @@ export const useQuestion = (id: string, enabled = true) =>
     queryFn: () => loadQuestion(id),
     enabled,
   });
-export const useReviewedQuestion = (id: string, enabled = true) =>
+export const useReviewedQuestion = (id: string, enabled = true, attempt?: string) =>
   useQuery({
-    queryKey: ["review", id],
-    queryFn: () => loadReview(id),
+    queryKey: ["review", id, attempt],
+    queryFn: () => loadReview(id, attempt),
+    gcTime: 0,
     enabled,
   });
 export const usePapers = () =>

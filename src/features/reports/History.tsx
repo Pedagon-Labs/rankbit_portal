@@ -67,7 +67,7 @@ export function AttemptList({
                   {!compact && a.finished && canStudy(profile) && (
                     <button
                       className="text-button"
-                      onClick={() => navigate("/assessment/" + start(a.config))}
+                      onClick={async () => {const id=await start(a.config);if(id)navigate("/assessment/"+id);}}
                     >
                       Reattempt
                     </button>

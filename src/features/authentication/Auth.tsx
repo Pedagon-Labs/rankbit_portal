@@ -1,7 +1,8 @@
 import { useState, type FormEvent } from "react";
 import { Link, Navigate, useLocation } from "react-router-dom";
 import { Brand } from "../../components/ui";
-import { usePortal } from "../../stores/portal";
+import { usingApi } from "../../services/api";
+import { restoreProfile, usePortal } from "../../stores/portal";
 import { demoUser, mockAccount } from "../../services/account";
 export default function Auth() {
   const { pathname, state } = useLocation();
@@ -12,6 +13,7 @@ export default function Auth() {
   const [feedback, setFeedback] = useState("");
   const [busy, setBusy] = useState(false);
   const [policy, setPolicy] = useState<"terms" | "privacy">();
+  if(usingApi && forgot)return <Navigate to="/login" state={state} replace/>;
   if (active)
     return (
       <Navigate
@@ -36,16 +38,13 @@ export default function Auth() {
       if (forgot) {
         await mockAccount.reset(email);
         setFeedback("Mock reset requested. No email was sent.");
-      } else
-        login(
-          signup
-            ? await mockAccount.signUp(
-                String(data.get("name")),
-                email,
-                String(data.get("password")),
-              )
-            : await mockAccount.signIn(email, String(data.get("password"))),
-        );
+      } else {
+        const user = signup
+          ? await mockAccount.signUp(String(data.get("name")),email,String(data.get("password")))
+          : await mockAccount.signIn(email,String(data.get("password")));
+        if(usingApi)await restoreProfile();
+        else login(user);
+      }
     } catch (e) {
       setFeedback(e instanceof Error ? e.message : "Unable to continue.");
     } finally {
@@ -86,7 +85,7 @@ export default function Auth() {
                 ? "Activate a free 24-hour trial from your student workspace."
                 : "Sign in to your Rankbit study workspace."}
           </p>
-          {!forgot && (
+          {!usingApi && !forgot && (
             <>
               <button
                 className="button secondary wide"
@@ -127,7 +126,8 @@ export default function Auth() {
                 <input
                   name="password"
                   type="password"
-                  minLength={6}
+                  minLength={usingApi && signup ? 10 : usingApi ? 1 : 6}
+                  maxLength={128}
                   required
                   autoComplete={signup ? "new-password" : "current-password"}
                 />
@@ -143,7 +143,7 @@ export default function Auth() {
                     className="text-button"
                     onClick={() => setPolicy("terms")}
                   >
-                    mock terms
+                    {usingApi ? "pilot terms" : "mock terms"}
                   </button>{" "}
                   and{" "}
                   <button
@@ -160,8 +160,8 @@ export default function Auth() {
             {policy && (
               <div className="notice">
                 {policy === "terms"
-                  ? "This development workspace uses representative practice material."
-                  : "Mock account metadata and activity are stored in this browser."}{" "}
+                  ? usingApi ? "The pilot provides access to practice assessments and reports." : "This development workspace uses representative practice material."
+                  : usingApi ? "Rankbit stores your account details and study activity to provide the portal." : "Mock account metadata and activity are stored in this browser."}{" "}
                 <button
                   type="button"
                   className="text-button"
@@ -171,7 +171,7 @@ export default function Auth() {
                 </button>
               </div>
             )}
-            {!signup && !forgot && (
+            {!usingApi && !signup && !forgot && (
               <Link
                 to="/forgot-password"
                 state={state}
@@ -189,7 +189,7 @@ export default function Auth() {
               {forgot ? "Request reset" : signup ? "Create account" : "Sign in"}
             </button>
           </form>
-          {!forgot && (
+          {!usingApi && !forgot && (
             <button
               className="button secondary wide demo"
               onClick={() => login(demoUser())}
@@ -215,9 +215,7 @@ export default function Auth() {
               </>
             )}
           </p>
-          <small>
-            Development workspace · Mock accounts
-          </small>
+          {!usingApi && <small>Development workspace · Mock accounts</small>}
         </div>
       </section>
     </main>

@@ -1,16 +1,17 @@
 import { bank, chapters, papers } from "../mocks/catalogue";
+import { api, usingApi } from "./api";
 import type { CatalogueService } from "./contracts";
 import type { Chapter, Paper, Question, ReviewedQuestion } from "../types";
 
 export const usingLocalBank =
-  import.meta.env.DEV && import.meta.env.MODE !== "mock";
+  !usingApi && import.meta.env.DEV && import.meta.env.MODE !== "mock";
 type Summary = { papers: Paper[]; chapters: Chapter[]; questions: Question[] };
 const mockReview = new Map(bank.map((q) => [q.id, q]));
 const mockQuestions = bank.map(
   ({ answer: _answer, explanation: _explanation, ...q }) => q,
 );
 const mockQuestionById = new Map(mockQuestions.map((q) => [q.id, q]));
-export const questionById = new Map(mockQuestionById);
+export const questionById = usingApi ? new Map<string, Question>() : new Map<string, Question>(mockQuestionById);
 let summaryPromise: Promise<Summary> | undefined;
 
 async function request<T>(path: string) {
@@ -24,9 +25,9 @@ async function request<T>(path: string) {
   return (await response.json()) as T;
 }
 export function loadCatalogue() {
-  if (!usingLocalBank)
+  if (!usingApi && !usingLocalBank)
     return Promise.resolve({ papers, chapters, questions: mockQuestions });
-  summaryPromise ??= request<Summary>("catalogue")
+  summaryPromise ??= (usingApi ? api<Summary>("/api/catalogue") : request<Summary>("catalogue"))
     .then((summary) => {
       for (const question of summary.questions)
         questionById.set(question.id, question);
@@ -62,6 +63,7 @@ export const catalogue: CatalogueService = {
   listQuestions: async () => (await loadCatalogue()).questions,
 };
 export const loadQuestion = (id: string) => {
+  if (usingApi) return api<Question>("/api/questions/" + encodeURIComponent(id));
   const fixture = mockQuestionById.get(id);
   if (fixture) return Promise.resolve(fixture);
   return fetchRows<Question>("questions", [id]).then(([question]) => {
@@ -69,7 +71,9 @@ export const loadQuestion = (id: string) => {
     return question;
   });
 };
-export const loadReview = (id: string) =>
+export const loadReview = (id: string, attempt?: string) =>
+  usingApi ? api<ReviewedQuestion>("/api/questions/" + encodeURIComponent(id) + "/review" +
+    (attempt ? "?attempt=" + encodeURIComponent(attempt) : "")) :
   fetchRows<ReviewedQuestion>("review", [id]).then(([question]) => {
     if (!question) throw new Error("Question unavailable.");
     return question;

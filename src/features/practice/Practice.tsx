@@ -3,6 +3,7 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Atom, FlaskConical, FunctionSquare } from "lucide-react";
 import { Empty, Head, PanelTitle } from "../../components/ui";
 import { useChapters, useQuestions, rowsOf } from "../../hooks/data";
+import { usingApi } from "../../services/api";
 import { usePortal, useProfile } from "../../stores/portal";
 import { subjects, type Subject } from "../../types";
 import {
@@ -79,7 +80,7 @@ export default function Practice({ custom = false }: { custom?: boolean }) {
   const valid =
     Number.isInteger(count) &&
     count >= 1 &&
-    count <= pool.length &&
+    count <= (usingApi ? Math.min(180,pool.length) : pool.length) &&
     (!timed || (Number.isInteger(minutes) && minutes >= 1 && minutes <= 240));
   const chapterQuestions = !custom && chapter
     ? new Set(questions.filter((q) => q.chapter === chapter.id).map((q) => q.id))
@@ -87,9 +88,9 @@ export default function Practice({ custom = false }: { custom?: boolean }) {
   const chapterStats = chapterQuestions && summarize(rows.filter((r) => chapterQuestions.has(r.id)));
   const chapterAttempted = chapterQuestions ? [...chapterQuestions].filter((id) => attempted.has(id)).length : 0;
   const eligible = canStudy(profile);
-  function begin() {
+  async function begin() {
     if (!valid || !canStudy(profile)) return;
-    const id = start({
+    const id = await start({
       title: custom ? "Custom test" : (chapter?.name ?? subject + " practice"),
       source: custom ? "custom" : "chapter",
       sourceId: chapter?.id,
@@ -101,7 +102,7 @@ export default function Practice({ custom = false }: { custom?: boolean }) {
       minutes: timed ? minutes : undefined,
       marking: defaultMarking,
     });
-    navigate("/assessment/" + id);
+    if(id)navigate("/assessment/" + id);
   }
   const toggleSubject = (s: Subject) => {
     const next = selectedSubjects.includes(s)

@@ -25,7 +25,7 @@ class Boundary extends React.Component<
   }
 }
 const MockPortal =
-  import.meta.env.DEV || import.meta.env.MODE === "mock"
+  import.meta.env.VITE_API_BASE_URL || import.meta.env.DEV || import.meta.env.MODE === "mock"
     ? lazy(() => import("./MockPortal"))
     : undefined;
 createRoot(document.getElementById("root")!).render(

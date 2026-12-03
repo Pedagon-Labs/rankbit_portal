@@ -26,7 +26,7 @@ const scheme = {
 const assetName = /^[a-f0-9]{32}\.(?:png|webp|jpe?g|gif)$/i;
 const convertedAssetName = /^(?:\d+_)?([a-f0-9]{32})\.webp$/i;
 
-async function indexConvertedImages(root) {
+export async function indexConvertedImages(root) {
   const directory = join(root, "assets");
   const entries = await readdir(directory, { withFileTypes: true });
   const images = new Map();
@@ -114,7 +114,7 @@ function metadata(row, id) {
   };
 }
 
-const parse = async (path) =>
+export const parse = async (path) =>
   JSON.parse((await readFile(path, "utf8")).replace(/^\uFEFF/, ""));
 function inferredSession(year, date) {
   const month = Number(date.slice(5, 7));

@@ -1,0 +1,282 @@
+import { randomUUID } from "node:crypto";
+import {
+  createAttempt,
+  finish,
+  questionRule,
+  transition,
+  validNumber,
+} from "../src/features/assessment/engine.ts";
+
+export class HttpError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+const noAttempt = () => new HttpError(404, "Assessment unavailable.");
+export const publicAttempt = (attempt) =>
+  !attempt.result
+    ? attempt
+    : {
+        ...attempt,
+        result: {
+          ...attempt.result,
+          rows: attempt.result.rows.map(
+            ({ acceptedAnswersUsed, ...row }) => row,
+          ),
+        },
+      };
+const reviewed = (doc) => ({
+  ...doc.meta,
+  html: doc.html,
+  options: doc.options,
+  optionLabels: doc.optionLabels,
+  answer: doc.acceptedAnswers[0] ?? "",
+  acceptedAnswers: doc.acceptedAnswers,
+  ...(doc.showExplanation ? { explanationHtml: doc.explanationHtml } : {}),
+});
+export const publicQuestion = ({ meta, html, options, optionLabels }) => ({
+  ...meta,
+  html,
+  options,
+  optionLabels,
+});
+const projection = { meta: 1, acceptedAnswers: 1 };
+
+export function attemptService(db) {
+  const attempts = db.collection("attempts");
+  const questions = db.collection("questions");
+  const bank = db.collection("catalogue");
+  const owned = (owner, id) => ({ _id: id, owner });
+  const now = () => Date.now();
+  async function mutate(owner, id, change) {
+    for (let i = 0; i < 8; i++) {
+      const doc = await attempts.findOne(owned(owner, id));
+      if (!doc) throw noAttempt();
+      const next = await change(doc.attempt);
+      if (next === doc.attempt) return next;
+      const updated = await attempts.updateOne(
+        { ...owned(owner, id), version: doc.version },
+        { $set: { attempt: next }, $inc: { version: 1 } },
+      );
+      if (updated.matchedCount) return next;
+    }
+    throw new HttpError(409, "Assessment changed. Try again.");
+  }
+  async function complete(attempt, at) {
+    if (attempt.finished !== undefined) return attempt;
+    const docs = await questions
+      .find({ _id: { $in: attempt.config.ids } }, { projection })
+      .toArray();
+    return finish(attempt, docs.map(reviewed), at);
+  }
+  async function finalizeExpired(owner) {
+    const docs = await attempts
+      .find(
+        {
+          owner,
+          "attempt.finished": { $exists: false },
+          "attempt.deadline": { $lte: now() },
+        },
+        { projection: { _id: 1 } },
+      )
+      .toArray();
+    for (const doc of docs)
+      await mutate(owner, doc._id, (a) => complete(a, now()));
+  }
+  function validResponse(doc, value, config) {
+    if (value === null) return undefined;
+    if (!doc) throw new HttpError(400, "Question unavailable.");
+    if (doc.meta.kind === "numerical") {
+      if (!validNumber(value, questionRule(doc.meta, config.marking).integer))
+        throw new HttpError(400, "Invalid numerical answer.");
+      return value.trim();
+    }
+    const values = value.split(",");
+    if (
+      (!doc.meta.multiple && values.length !== 1) ||
+      values.some((v) => !/^[0-3]$/.test(v)) ||
+      new Set(values).size !== values.length
+    )
+      throw new HttpError(400, "Invalid answer choice.");
+    return values.sort().join(",");
+  }
+  return {
+    async start(user, input) {
+      const at = now();
+      if (!user.trialExpires || new Date(user.trialExpires).getTime() <= at)
+        throw new HttpError(403, "Activate your trial to start an assessment.");
+      const catalogue = await bank.findOne(
+        { _id: "current" },
+        { projection: { papers: 1, chapters: 1 } },
+      );
+      if (!catalogue)
+        throw new HttpError(503, "The question bank is not ready.");
+      const rules = {
+        mcq: { correct: 4, incorrect: -1 },
+        numerical: { correct: 4, incorrect: -1 },
+      };
+      let config;
+      if (input.source === "paper") {
+        const paper = catalogue.papers.find((p) => p.id === input.sourceId);
+        if (!paper) throw new HttpError(404, "Paper unavailable.");
+        const date = new Intl.DateTimeFormat("en-IN", {
+          dateStyle: "medium",
+          timeZone: "UTC",
+        }).format(new Date(paper.date));
+        config = {
+          title: "JEE Main · " + date + " · Shift " + paper.shift,
+          source: "paper",
+          sourceId: paper.id,
+          mode: input.mode,
+          ids: paper.questionIds,
+          marking: paper.marking,
+          minutes:
+            input.mode === "exam" || input.minutes ? paper.minutes : undefined,
+        };
+      } else {
+        const docs = await questions
+          .find({ _id: { $in: input.ids } }, { projection: { meta: 1 } })
+          .toArray();
+        if (!input.ids.length || docs.length !== input.ids.length)
+          throw new HttpError(400, "Select unique available questions.");
+        const chapter = catalogue.chapters.find((c) => c.id === input.sourceId);
+        if (
+          input.sourceId &&
+          (!chapter || docs.some((doc) => doc.meta.chapter !== chapter.id))
+        )
+          throw new HttpError(
+            400,
+            "Questions do not match the selected chapter.",
+          );
+        config = {
+          title:
+            input.source === "custom"
+              ? "Custom test"
+              : (chapter?.name ?? "Chapter practice"),
+          source: input.source,
+          sourceId: input.sourceId,
+          mode: input.source === "custom" ? "exam" : "practice",
+          ids: input.ids,
+          marking: rules,
+          minutes: input.minutes,
+        };
+      }
+      const a = createAttempt(config, randomUUID(), at);
+      await attempts.insertOne({
+        _id: a.id,
+        owner: user._id,
+        version: 0,
+        attempt: a,
+      });
+      return a;
+    },
+    async list(owner) {
+      await finalizeExpired(owner);
+      return (
+        await attempts.find({ owner }).sort({ "attempt.started": -1 }).toArray()
+      ).map((doc) => publicAttempt(doc.attempt));
+    },
+    async get(owner, id) {
+      const doc = await attempts.findOne(owned(owner, id));
+      if (!doc) throw noAttempt();
+      if (
+        !doc.attempt.finished &&
+        doc.attempt.deadline !== undefined &&
+        doc.attempt.deadline <= now()
+      )
+        return publicAttempt(
+          await mutate(owner, id, (a) => complete(a, now())),
+        );
+      return publicAttempt(doc.attempt);
+    },
+    async change(owner, id, input) {
+      const at = now();
+      return publicAttempt(
+        await mutate(owner, id, async (a) => {
+          if (a.finished !== undefined) return a;
+          if (a.deadline !== undefined && a.deadline <= at)
+            return complete(a, at);
+          if (input.index !== undefined) return transition(a, input.index, at);
+          if (!a.config.ids.includes(input.questionId))
+            throw new HttpError(400, "Question is outside this assessment.");
+          const old = a.responses[input.questionId] ?? { visited: true, ms: 0 };
+          const patch = {};
+          if (input.value !== undefined) {
+            const doc = await questions.findOne(
+              { _id: input.questionId },
+              { projection: { meta: 1 } },
+            );
+            patch.value = validResponse(doc, input.value, a.config);
+            patch.checked = undefined;
+          }
+          if (input.review !== undefined) patch.review = input.review;
+          if (
+            input.check === true &&
+            a.config.mode === "practice" &&
+            old.value !== undefined
+          )
+            patch.checked = old.value;
+          return {
+            ...a,
+            responses: {
+              ...a.responses,
+              [input.questionId]: { ...old, ...patch },
+            },
+          };
+        }),
+      );
+    },
+    async submit(owner, id) {
+      return publicAttempt(await mutate(owner, id, (a) => complete(a, now())));
+    },
+    async review(owner, id, attemptId) {
+      await finalizeExpired(owner);
+      const active = await attempts.findOne(
+        {
+          owner,
+          "attempt.finished": { $exists: false },
+          "attempt.deadline": { $gt: now() },
+          "attempt.config.mode": "exam",
+          "attempt.config.ids": id,
+        },
+        { projection: { _id: 1 } },
+      );
+      if (active)
+        throw new HttpError(
+          403,
+          "Submit the timed assessment before reviewing this question.",
+        );
+      const condition = { owner, "attempt.config.ids": id };
+      const doc = attemptId
+        ? await attempts.findOne({ ...condition, _id: attemptId })
+        : await attempts.findOne(
+            { ...condition, "attempt.finished": { $exists: true } },
+            { sort: { "attempt.finished": -1 } },
+          );
+      const a = doc?.attempt;
+      if (
+        !a ||
+        (!a.finished &&
+          (a.config.mode !== "practice" ||
+            !a.responses[id]?.checked ||
+            a.responses[id].checked !== a.responses[id]?.value))
+      )
+        throw new HttpError(
+          403,
+          "Submit the assessment or check your practice answer first.",
+        );
+      const q = await questions.findOne({ _id: id });
+      if (!q) throw new HttpError(404, "Question unavailable.");
+      const result = reviewed(q);
+      const archived = a.result?.rows.find(
+        (row) => row.id === id,
+      )?.acceptedAnswersUsed;
+      if (archived !== undefined) {
+        result.acceptedAnswers = archived;
+        result.answer = archived[0] ?? "";
+      }
+      return result;
+    },
+  };
+}

@@ -5,3 +5,11 @@ dist
 !.env.example
 *.log
 data/
+
+# Deployment data and credentials
+*.pem
+*.key
+*.p12
+*.pfx
+.aws/
+grading-audit/

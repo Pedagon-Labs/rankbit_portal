@@ -138,7 +138,7 @@ export default function Revision({
       ) : questions.length ? (
         <div className="stack">
           {questions.slice(0, limit).map((id) => (
-            <ReviewContent key={id} id={id}>
+            <ReviewContent key={id} id={id} contentOnly={kind==="bookmarks"}>
               {(q) => {
                 const related = profile.attempts
                   .filter((a) =>
@@ -199,19 +199,13 @@ export default function Revision({
                       <button
                         className="button primary"
                         disabled={!canStudy(profile)}
-                        onClick={() =>
-                          navigate(
-                            "/assessment/" +
-                              start({
-                                title: title + " practice",
-                                source: "chapter",
-                                sourceId: q.chapter,
-                                mode: "practice",
-                                ids: [q.id],
-                                marking: defaultMarking,
-                              }),
-                          )
-                        }
+                        onClick={async () => {
+                          const attemptId=await start({
+                            title:title+" practice",source:"chapter",sourceId:q.chapter,
+                            mode:"practice",ids:[q.id],marking:defaultMarking,
+                          });
+                          if(attemptId)navigate("/assessment/"+attemptId);
+                        }}
                       >
                         Practise question
                       </button>

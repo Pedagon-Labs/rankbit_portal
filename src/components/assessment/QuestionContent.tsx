@@ -1,4 +1,5 @@
 import DOMPurify from "dompurify";
+import { apiImage } from "../../services/api";
 import { memo, useMemo } from "react";
 import type { Question, ReviewedQuestion } from "../../types";
 
@@ -107,7 +108,7 @@ DOMPurify.addHook("uponSanitizeAttribute", (node, attribute) => {
         attribute.attrValue,
       );
     attribute.keepAttr = tag === "img" && !!match;
-    if (match) attribute.attrValue = "/__rankbit/images/" + match[1];
+    if (match) attribute.attrValue = apiImage(match[1]);
   }
   if (attribute.attrName === "href" || attribute.attrName === "xlink:href")
     attribute.keepAttr =
