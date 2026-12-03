@@ -78,7 +78,7 @@ sudo journalctl -u rankbit-api -n 50 --no-pager
 
 ## Connect Cloudflare Pages
 
-Set the production build command to `npm run build`, output to `dist`, and `VITE_API_BASE_URL=https://api.rankbit.in`. Use the custom domain `app.rankbit.in` and redeploy after the API health check passes. The production cookie is host-only, HttpOnly, Secure and SameSite=Lax. The frontend and API must share the `rankbit.in` site for this cookie configuration. Keep the sample-data preview on its existing separate build configuration. Payments in the pilot are simulated and grant no paid access.
+Set the production build command to `npm run build`, output to `dist`, and `VITE_API_BASE_URL=https://api.rankbit.in`. Use the custom domain `app.rankbit.in` and redeploy after the API health check passes. The production cookie is host-only, HttpOnly, Secure and SameSite=Lax. The frontend and API must share the `rankbit.in` site for this cookie configuration. Keep the sample-data preview on its existing separate build configuration. Razorpay Test Mode is documented in [RAZORPAY.md](./RAZORPAY.md). It grants no real paid access.
 
 Outside the assessment UI, review still requires a completed assessment containing the question. An active timed exam prevents the API from serving keys for the questions in that exam. Use test accounts to check registration, trial activation, exam reload, cross-account attempt isolation, grading, and reports before inviting students. Existing browser-only demo progress is not migrated.
 

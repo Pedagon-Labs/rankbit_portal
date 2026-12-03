@@ -81,5 +81,14 @@ export async function ensureIndexes(db) {
       .collection("attempts")
       .createIndex({ owner: 1, "attempt.finished": 1, "attempt.deadline": 1 }),
     db.collection("questions").createIndex({ "meta.chapter": 1 }),
+    db
+      .collection("payment_orders")
+      .createIndex({ checkoutKey: 1 }, { unique: true, sparse: true }),
+    db
+      .collection("payment_orders")
+      .createIndex({ providerOrder: 1 }, { unique: true, sparse: true }),
+    db
+      .collection("payment_orders")
+      .createIndex({ owner: 1, mode: 1, createdAt: -1 }),
   ]);
 }

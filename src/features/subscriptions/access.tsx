@@ -5,30 +5,6 @@ import type { Subscription } from "../../types";
 import { useProfile } from "../../stores/portal";
 export const access = {
   trialMs: 86400000,
-  mockPaidMs: 30 * 86400000,
-  promotion: true,
-  plans: [
-    {
-      id: "session",
-      title: "Session 1 Pass",
-      price: 125,
-      original: 250,
-      detail: "Access until the January attempt.",
-    },
-    {
-      id: "seasonal",
-      title: "Seasonal Pass",
-      price: 250,
-      original: 500,
-      detail: "Access through the April attempt.",
-    },
-    {
-      id: "institution",
-      title: "Institutional Seasonal Pass",
-      price: 160,
-      detail: "Per seat. Membership is managed by your institution.",
-    },
-  ] as const,
 };
 export function accessLabel(s: Subscription | undefined, now: number) {
   if (!s) return "Trial available";

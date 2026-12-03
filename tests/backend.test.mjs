@@ -315,9 +315,7 @@ test(
         ).status,
         200,
       );
-      await request("/api/checkout", "POST", {
-        status: "success",
-      });
+      assert.equal((await request("/api/checkout", "POST", {status:"success"})).status, 404);
       assert.equal(
         (await request("/api/profile")).body.subscription.plan,
         "trial",

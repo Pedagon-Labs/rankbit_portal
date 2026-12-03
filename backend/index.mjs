@@ -1,3 +1,4 @@
+import { paymentSettings } from "./payments.mjs";
 import { createServer } from "node:http";
 import { resolve } from "node:path";
 import { localAssets } from "./assets.mjs";
@@ -32,6 +33,7 @@ try {
     allowedOrigins,
     secureCookies: production,
     trustProxy: production,
+    razorpay: paymentSettings(env),
   });
   const server = createServer(app);
   server.listen(Number(env.PORT ?? 3001), "127.0.0.1", () =>

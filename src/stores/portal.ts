@@ -15,7 +15,6 @@ type Profile = {
   attempts: Attempt[];
   bookmarks: string[];
   subscription?: Subscription;
-  checkoutStatus?: "pending" | "failed" | "success";
 };
 type Portal = {
   active?: string;
@@ -30,7 +29,6 @@ type Portal = {
   updateAttempt: (id: string, transform: (a: Attempt) => Attempt) => void;
   bookmark: (id: string) => void;
   subscription: (value: Subscription) => void;
-  checkout: (value: Subscription) => void;
 };
 export const usePortal = create<Portal>()(
   persist(
@@ -106,30 +104,6 @@ export const usePortal = create<Portal>()(
             )
             .catch(showIssue);
         } else edit((p) => ({ ...p, subscription }));
-      },
-      checkout: (subscription) => {
-        if (usingApi) {
-          const owner = profile()?.user.id;
-          if (subscription.payment)
-            void api<{ status: Profile["checkoutStatus"] }>(
-              "/api/checkout",
-              "POST",
-              { status: subscription.payment },
-            )
-              .then(({ status }) =>
-                edit((p) => ({ ...p, checkoutStatus: status }), owner),
-              )
-              .catch(showIssue);
-        } else
-          edit((p) => ({
-            ...p,
-            checkoutStatus: subscription.payment,
-            subscription:
-              subscription.payment === "failed" ||
-              subscription.payment === "pending"
-                ? p.subscription
-                : subscription,
-          }));
       },
     }),
     {
@@ -266,10 +240,17 @@ export function saveResponse(
   if (submissions.has(id)) return;
   const state = usePortal.getState();
   if (!usingApi)
-    return state.updateAttempt(id, (a) => response(a, patch, Date.now(), questionId));
+    return state.updateAttempt(id, (a) =>
+      response(a, patch, Date.now(), questionId),
+    );
   const a = current(state)?.attempts.find((a) => a.id === id);
-  if (!a || a.finished || !a.config.ids.includes(questionId) ||
-      (typeof a.deadline === "number" && a.deadline <= apiNow())) return;
+  if (
+    !a ||
+    a.finished ||
+    !a.config.ids.includes(questionId) ||
+    (typeof a.deadline === "number" && a.deadline <= apiNow())
+  )
+    return;
   const change: Change = { questionId };
   if ("value" in patch) change.value = patch.value ?? null;
   if (patch.review !== undefined) change.review = patch.review;

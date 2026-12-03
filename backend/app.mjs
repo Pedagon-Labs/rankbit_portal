@@ -1,4 +1,5 @@
 import express from "express";
+import { paymentService, paymentSettings } from "./payments.mjs";
 import helmet from "helmet";
 import { rateLimit } from "express-rate-limit";
 import { z } from "zod";
@@ -70,15 +71,33 @@ export function createApp({
   allowedOrigins,
   secureCookies = true,
   trustProxy = false,
+  razorpay = paymentSettings({}),
+  paymentGateway,
 }) {
   const app = express();
   const users = db.collection("users");
   const attempts = attemptService(db);
+  const payments = paymentService(db, razorpay, paymentGateway);
   const origins = new Set(allowedOrigins);
   let summary;
   app.disable("x-powered-by");
   if (trustProxy) app.set("trust proxy", "loopback");
   app.use(helmet({ crossOriginResourcePolicy: { policy: "cross-origin" } }));
+  app.post(
+    "/api/payments/razorpay/webhook",
+    limit(180, 60_000),
+    express.raw({ type: "application/json", limit: "64kb" }),
+    async (req, res) => {
+      if (secureCookies && trustProxy && !req.secure)
+        throw new HttpError(403, "Use HTTPS to access the API.");
+      await payments.webhook(
+        req.body,
+        req.get("x-razorpay-signature"),
+        req.get("x-razorpay-event-id"),
+      );
+      res.sendStatus(204);
+    },
+  );
   app.use((req, res, next) => {
     const origin = req.get("origin");
     if (origin && origins.has(origin)) {
@@ -172,7 +191,6 @@ export function createApp({
       attempts: await attempts.list(req.user._id),
       bookmarks: req.user.bookmarks ?? [],
       subscription: access(req.user),
-      checkoutStatus: req.user.checkoutStatus,
     });
   });
   app.patch("/api/profile", async (req, res) => {
@@ -201,17 +219,42 @@ export function createApp({
       ),
     );
   });
-  app.post("/api/checkout", async (req, res) => {
-    const { status } = check(
-      z.object({ status: z.enum(["pending", "failed", "success"]) }),
-      req.body,
-    );
-    await users.updateOne(
-      { _id: req.user._id },
-      { $set: { checkoutStatus: status } },
-    );
-    res.json({ status });
+  const purchase = z.strictObject({
+    plan: z.enum(["session", "seasonal"]),
+    code: z.string().max(32).optional(),
   });
+  const orderId = z.string().regex(/^rb_[a-f0-9]{30}$/);
+  app.get("/api/payments", async (req, res) =>
+    res.json(await payments.overview(req.user)),
+  );
+  app.post("/api/payments/quote", limit(40, 60_000), async (req, res) =>
+    res.json(await payments.quote(req.user, check(purchase, req.body))),
+  );
+  app.post("/api/payments/orders", limit(15, 60_000), async (req, res) =>
+    res
+      .status(201)
+      .json(await payments.create(req.user, check(purchase, req.body))),
+  );
+  app.get("/api/payments/orders/:id", limit(40, 60_000), async (req, res) =>
+    res.json(await payments.status(req.user, check(orderId, req.params.id))),
+  );
+  app.post(
+    "/api/payments/orders/:id/confirm",
+    limit(30, 60_000),
+    async (req, res) => {
+      const input = check(
+        z.strictObject({
+          orderId: z.string().max(80),
+          paymentId: z.string().max(80),
+          signature: z.string().length(64),
+        }),
+        req.body,
+      );
+      res.json(
+        await payments.confirm(req.user, check(orderId, req.params.id), input),
+      );
+    },
+  );
   app.post("/api/feedback", limit(10, 60 * 60_000), async (req, res) => {
     const { message } = check(
       z.object({ message: z.string().trim().min(1).max(2000) }),
@@ -303,16 +346,14 @@ export function createApp({
           ? error.status
           : 500;
     if (status === 500) console.error(error.name, error.code ?? "");
-    res
-      .status(status)
-      .json({
-        error:
-          status === 500
-            ? "Server error. Try again."
-            : error instanceof HttpError
-              ? error.message
-              : "Invalid request.",
-      });
+    res.status(status).json({
+      error:
+        status === 500
+          ? "Server error. Try again."
+          : error instanceof HttpError
+            ? error.message
+            : "Invalid request.",
+    });
   });
   return app;
 }
