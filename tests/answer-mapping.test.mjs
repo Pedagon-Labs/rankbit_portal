@@ -20,7 +20,7 @@ test("response events retain their rendered question ID while navigation changes
   assert.equal(attempt.responses[ids[4]].value,"2");
   assert.equal(attempt.responses[ids[9]].value,"12.5");
   assert.equal(response(attempt,{value:"3"},2100,"unrelated"),attempt);
-  const graded=finish(attempt,ids.map((id,index)=>({id,kind:index===9?"numerical":"mcq",answer:index===9?"12.5":index===4?"2":"0"})),2200);
+  const graded=finish(attempt,ids.map((id,index)=>({id,kind:index===9?"numerical":"mcq",answer:index===9?"12.5":index===4?"2":"0",bonusMarks:null,answerVerification:"official"})),2200);
   assert.equal(graded.result.marks,12);
   assert.deepEqual(graded.result.rows.filter(row=>row.outcome==="correct").map(row=>row.id),[ids[0],ids[4],ids[9]]);
 });

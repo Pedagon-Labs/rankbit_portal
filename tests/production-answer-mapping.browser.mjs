@@ -33,18 +33,18 @@ for(const viewport of [{width:1440,height:900},{width:390,height:844}]){
   assert.equal(c.papers.length,106);
   const byId=new Map(c.questions.map(q=>[q.id,q]));
   const pick=pool=>{
-    const mcq=pool.filter(q=>q.kind==="mcq"&&!q.multiple&&!q.gradingPending&&q.bonusMarks===undefined);
+    const mcq=pool.filter(q=>q.kind==="mcq"&&!q.multiple&&!q.gradingPending&&q.bonusMarks==null);
     const numeric=pool.find(q=>q.kind==="numerical"&&!q.gradingPending);
     return mcq.length>=9&&numeric ? [...mcq.slice(0,9).map(q=>q.id),numeric.id] : null;
   };
   const chapter=c.chapters.find(ch=>pick(c.questions.filter(q=>q.chapter===ch.id)));
-  const paper=c.papers.find(p=>[0,4].every(i=>{const q=byId.get(p.questionIds[i]);return q.kind==="mcq"&&!q.multiple&&!q.gradingPending&&q.bonusMarks===undefined;}) &&
+  const paper=c.papers.find(p=>[0,4].every(i=>{const q=byId.get(p.questionIds[i]);return q.kind==="mcq"&&!q.multiple&&!q.gradingPending&&q.bonusMarks==null;}) &&
     p.questionIds.slice(9).some(id=>byId.get(id).kind==="numerical"&&!byId.get(id).gradingPending));
   for(const input of [
     {source:"chapter",sourceId:chapter.id,mode:"practice",ids:pick(c.questions.filter(q=>q.chapter===chapter.id))},
     {source:"custom",mode:"exam",minutes:30,ids:pick(c.questions)},
     {source:"paper",sourceId:paper.id,mode:"exam"},
-  ]){
+  ].filter(input=>!process.env.RANKBIT_QA_TIMED_ONLY || input.source!=="chapter")){
     const a=await call("/attempts","POST",input);
     await page.goto(site+"/assessment/"+a.id);
     const numericIndex=a.config.ids.findIndex((id,i)=>i>=9&&byId.get(id).kind==="numerical"&&!byId.get(id).gradingPending);

@@ -87,7 +87,7 @@ export function outcome(
   value: string | undefined,
   scheme: Configuration["marking"],
 ): Outcome {
-  if (question.bonusMarks !== undefined && question.answerVerification === "official") return "dropped";
+  if (typeof question.bonusMarks === "number" && question.answerVerification === "official") return "dropped";
   const keys =
     question.acceptedAnswers ?? (question.answer ? [question.answer] : []);
   if (question.gradingPending || keys.length === 0) return "pending";

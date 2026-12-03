@@ -190,7 +190,7 @@ export function answerLabel(question: Question, value?: string) {
     .join(", ");
 }
 export function AnswerKey({ question }: { question: ReviewedQuestion }) {
-  if (question.bonusMarks !== undefined) return <span>Dropped by NTA</span>;
+  if (typeof question.bonusMarks === "number") return <span>Dropped by NTA</span>;
   const keys =
     question.acceptedAnswers ?? (question.answer ? [question.answer] : []);
   return (
