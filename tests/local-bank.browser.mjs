@@ -215,15 +215,9 @@ try {
   }
   await page.goto(url + "/subscription");
   await button("Activate 24-hour trial").click();
-  await button("Mock checkout").first().click();
-  await page.getByLabel("Payment result").selectOption("failed");
-  await button("Apply simulation").click();
-  await heading("Payment failed").waitFor();
   await page.getByRole("heading", {name: /^Trial.*left$/}).waitFor();
-  await button("Mock checkout").first().click();
-  assert.equal(await page.getByLabel("Payment result").inputValue(), "success");
-  await button("Apply simulation").click();
-  await heading("Active Session 1 Pass").waitFor();
+  await heading("Seasonal Pass").waitFor();
+  assert.equal(await button("Mock checkout").count(), 0);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(url + "/papers/" + paper.id);
   await button("Start exam").click();
