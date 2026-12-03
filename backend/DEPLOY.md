@@ -51,6 +51,8 @@ cd /opt/rankbit
 bash backend/deploy/install.sh
 ```
 
+If Node is installed only through NVM, install the existing Node 24 binary in `/usr/local/bin/node` so systemd can run it as the dedicated service user. Run installation commands from a shell with the Node 24 npm on its PATH.
+
 The first install creates the environment template and stops for MongoDB configuration. Confirm MongoDB listens on `127.0.0.1:27017` with authorization enabled. Run `bash backend/deploy/configure-mongo.sh MONGODB_ADMIN_USERNAME` to create the application user and write the protected service configuration. It prompts on EC2 for the existing admin password. If the application account already exists, set its URI with `sudoedit /etc/rankbit/backend.env` instead. To create the account manually using the existing MongoDB administrator, create a database-scoped `readWrite` account on `rankbit` if one does not exist. Run `db.createUser({user:"rankbit",pwd:passwordPrompt(),roles:[{role:"readWrite",db:"rankbit"}]})` in the `rankbit` database. Set its URL-encoded password and the final origin using `sudoedit /etc/rankbit/backend.env`.
 
 ```bash
