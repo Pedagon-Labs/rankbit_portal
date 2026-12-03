@@ -118,6 +118,11 @@ export function createApp({
       .type(image.type)
       .sendFile(image.path, { maxAge: "7d", immutable: true });
   });
+  app.use("/api", (req, res, next) => {
+    if (secureCookies && trustProxy && !req.secure)
+      return res.status(403).json({ error: "Use HTTPS to access the API." });
+    next();
+  });
   app.use("/api", limit(600, 60_000), (_req, res, next) => {
     res.set({
       "Cache-Control": "no-store",
