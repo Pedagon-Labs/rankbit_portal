@@ -24,6 +24,21 @@ const scheme = {
   numerical: { correct: 4, incorrect: -1 },
 };
 const assetName = /^[a-f0-9]{32}\.(?:png|webp|jpe?g|gif)$/i;
+const convertedAssetName = /^(?:\d+_)?([a-f0-9]{32})\.webp$/i;
+
+async function indexConvertedImages(root) {
+  const directory = join(root, "assets");
+  const entries = await readdir(directory, { withFileTypes: true });
+  const images = new Map();
+  for (const entry of entries) {
+    const match = entry.isFile() && convertedAssetName.exec(entry.name);
+    if (!match) continue;
+    const hash = match[1].toLowerCase();
+    if (images.has(hash)) throw new Error("Duplicate converted image: " + hash);
+    images.set(hash, join(directory, entry.name));
+  }
+  return images;
+}
 const numberPattern = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/;
 const marks = (value) => Number(String(value).replace("−", "-"));
 
@@ -182,6 +197,7 @@ export function rankbitData() {
     configureServer(server) {
       const root = resolve(server.config.root, "data");
       let pendingIndex;
+      let convertedImages;
       const files = new Map();
       const getFile = (path) => {
         if (!files.has(path)) {
@@ -212,11 +228,17 @@ export function rankbitData() {
             const name = url.pathname.slice("/__rankbit/images/".length);
             if (!assetName.test(name))
               return send(res, { error: "Image unavailable." }, 404);
-            const path = join(root, "assets", "images", name);
+            convertedImages ??= indexConvertedImages(root).catch((error) => {
+              convertedImages = undefined;
+              if (error.code === "ENOENT") return new Map();
+              throw error;
+            });
+            const hash = name.slice(0, 32).toLowerCase();
+            const path = (await convertedImages).get(hash) ?? join(root, "assets", "images", name);
             const file = await stat(path).catch(() => undefined);
             if (!file?.isFile())
               return send(res, { error: "Image unavailable." }, 404);
-            const extension = name
+            const extension = path
               .split(".")
               .at(-1)
               .toLowerCase()
