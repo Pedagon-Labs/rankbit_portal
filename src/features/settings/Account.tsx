@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
+import { Clock3 } from "lucide-react";
 import { Head } from "../../components/ui";
 import { api, usingApi } from "../../services/api";
 import { saveProfile, usePortal, useProfile } from "../../stores/portal";
@@ -124,9 +125,16 @@ function SubscriptionPage() {
         description="Manage your trial and explore access options."
       />
       <section className="panel row between wrap">
-        <div>
-          <h2>{accessLabel(profile.subscription, now)}</h2>
-          <p>The free trial runs for 24 hours from activation.</p>
+        <div className="checkout-trial-copy">
+          <span className="checkout-icon">
+            <Clock3 size={17} aria-hidden="true" />
+          </span>
+          <div>
+            <h2>{accessLabel(profile.subscription, now)}</h2>
+            {!profile.subscription && (
+              <p>24 hours of practice from activation.</p>
+            )}
+          </div>
         </div>
         {!profile.subscription && (
           <button

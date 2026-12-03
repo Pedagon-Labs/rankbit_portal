@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { CalendarDays, ShieldCheck, Ticket, Tag } from "lucide-react";
+import "./checkout.css";
 import { api, usingApi } from "../../services/api";
 
 type Plan = "session" | "seasonal";
@@ -114,14 +116,19 @@ export default function Checkout() {
     staleTime: 10000,
     gcTime: 0,
   });
-  const [offer, setOffer] = useState<PlanOffer>();
+  const [selected, setSelected] = useState<Plan>();
   const [code, setCode] = useState("");
   const [applied, setApplied] = useState("");
-  const [quote, setQuote] = useState<Quote>();
+  const [override, setQuote] = useState<Quote>();
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [pending, setPending] = useState<string>();
   const busyRef = useRef(false);
+  const offers = overview.data?.plans ?? (!usingApi ? previewOffers : []);
+  const offer =
+    offers.find((plan) => plan.plan === selected && plan.available) ??
+    offers.find((plan) => plan.available);
+  const quote = override?.plan === offer?.plan ? (override ?? offer) : offer;
 
   useEffect(() => {
     if (!pending) return;
@@ -152,8 +159,8 @@ export default function Checkout() {
   }, [pending, overview.refetch]);
 
   function select(plan: PlanOffer) {
-    setOffer(plan);
-    setQuote(plan);
+    setSelected(plan.plan);
+    setQuote(undefined);
     setCode("");
     setApplied("");
     setNotice("");
@@ -282,38 +289,134 @@ export default function Checkout() {
   }
   return (
     <>
-      <div className="grid two">
-        {(overview.data?.plans ?? (!usingApi ? previewOffers : [])).map(
-          (plan) => (
-            <article className="panel" key={plan.plan}>
-              <h2>{titles[plan.plan]}</h2>
-              <p className="price">
-                {plan.amount !== plan.regular && (
-                  <del>{money(plan.regular)}</del>
-                )}{" "}
-                {money(plan.amount)}
-              </p>
-              {plan.coupon && <p>{plan.coupon} auto-applied</p>}
-              {plan.available ? (
+      {offers.length > 0 && (
+        <div className="checkout-layout">
+          <section
+            className="panel checkout-plans"
+            aria-labelledby="pass-heading"
+          >
+            <header className="checkout-heading">
+              <h2 id="pass-heading">Choose a pass</h2>
+              <p>One-time purchase. Choose one pass for this order.</p>
+            </header>
+            <fieldset className="pass-options">
+              <legend className="sr-only">Study pass</legend>
+              {offers.map((plan) => {
+                const Icon = plan.plan === "session" ? CalendarDays : Ticket;
+                return (
+                  <label className="pass-option" key={plan.plan}>
+                    <input
+                      type="radio"
+                      name="rankbit-pass"
+                      aria-label={titles[plan.plan]}
+                      checked={offer?.plan === plan.plan}
+                      disabled={busy || !plan.available}
+                      onChange={() => select(plan)}
+                    />
+                    <span className="checkout-icon">
+                      <Icon size={18} aria-hidden="true" />
+                    </span>
+                    <span className="pass-name">
+                      <strong>{titles[plan.plan]}</strong>
+                      <small>
+                        {plan.available
+                          ? plan.plan === "session"
+                            ? "January attempt"
+                            : "January and April attempts"
+                          : "Unavailable for checkout"}
+                      </small>
+                    </span>
+                    <span className="pass-price">
+                      {plan.amount !== plan.regular && (
+                        <del>{money(plan.regular)}</del>
+                      )}
+                      <strong>{money(plan.amount)}</strong>
+                    </span>
+                  </label>
+                );
+              })}
+            </fieldset>
+          </section>
+
+          <section
+            className="panel checkout-summary"
+            aria-labelledby="order-heading"
+            aria-live="polite"
+          >
+            <header className="checkout-heading">
+              <h2 id="order-heading">Order summary</h2>
+              {offer && <p>{titles[offer.plan]}</p>}
+            </header>
+            {quote ? (
+              <>
+                <dl className="checkout-breakdown">
+                  <div>
+                    <dt>Pass price</dt>
+                    <dd>{money(quote.regular)}</dd>
+                  </div>
+                  {quote.coupon && (
+                    <div className="checkout-discount">
+                      <dt>
+                        <Tag size={15} aria-hidden="true" /> {quote.coupon}
+                        {quote.coupon === "LASTMILE" && !applied
+                          ? " auto-applied"
+                          : ""}
+                      </dt>
+                      <dd>−{money(quote.regular - quote.amount)}</dd>
+                    </div>
+                  )}
+                </dl>
+                <form onSubmit={apply} className="checkout-coupon">
+                  <label htmlFor="rankbit-coupon">Coupon code</label>
+                  <div>
+                    <input
+                      id="rankbit-coupon"
+                      value={code}
+                      maxLength={32}
+                      disabled={busy}
+                      onChange={(e) => setCode(e.target.value)}
+                      placeholder="Enter a code"
+                    />
+                    <button
+                      className="button secondary"
+                      disabled={busy || code.trim().toUpperCase() === applied}
+                    >
+                      Apply
+                    </button>
+                  </div>
+                </form>
+                <div className="checkout-total">
+                  <span>Total</span>
+                  <strong>{money(quote.amount)}</strong>
+                </div>
                 <button
                   type="button"
-                  className="button secondary"
-                  disabled={busy}
-                  onClick={() => select(plan)}
+                  className="button primary wide"
+                  disabled={busy || code.trim().toUpperCase() !== applied}
+                  onClick={() => void pay()}
                 >
-                  Choose {titles[plan.plan]}
+                  {busy
+                    ? "Processing…"
+                    : "Pay " + money(quote.amount) + " in Test Mode"}
                 </button>
-              ) : (
-                <p>
-                  {usingApi
-                    ? "Checkout unavailable for this account or pass."
-                    : "Checkout is available in the student portal."}
+                <p className="checkout-footnote">
+                  <ShieldCheck size={16} aria-hidden="true" /> Razorpay Test
+                  Mode · No real charge
                 </p>
-              )}
-            </article>
-          ),
-        )}
-      </div>
+              </>
+            ) : (
+              <p className="checkout-footnote">
+                There’s no pass available for this account.
+              </p>
+            )}
+            {notice && (
+              <p className="notice checkout-notice" role="status">
+                {notice}
+              </p>
+            )}
+          </section>
+        </div>
+      )}
       {usingApi && overview.isPending && <p role="status">Loading passes…</p>}
       {overview.isError && (
         <button
@@ -323,43 +426,6 @@ export default function Checkout() {
         >
           Retry loading passes
         </button>
-      )}
-      {offer && quote && (
-        <section className="panel">
-          <h2>{titles[offer.plan]}</h2>
-          <p>Razorpay Test Mode. No real charge or paid account access.</p>
-          <form onSubmit={apply} className="row wrap">
-            <label>
-              Coupon code
-              <input
-                value={code}
-                maxLength={32}
-                onChange={(e) => setCode(e.target.value)}
-                placeholder={quote.coupon ?? "Optional"}
-              />
-            </label>
-            <button className="button secondary" disabled={busy}>
-              Apply coupon
-            </button>
-          </form>
-          <p>
-            {quote.coupon && quote.coupon + " applied · "}
-            {money(quote.amount)}
-          </p>
-          <button
-            type="button"
-            className="button primary"
-            disabled={busy || code.trim().toUpperCase() !== applied}
-            onClick={() => void pay()}
-          >
-            Pay {money(quote.amount)} in Test Mode
-          </button>
-        </section>
-      )}
-      {notice && (
-        <p className="notice" role="status">
-          {notice}
-        </p>
       )}
       {!!overview.data?.recent.length && (
         <section className="panel">

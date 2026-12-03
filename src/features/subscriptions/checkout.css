@@ -1,0 +1,161 @@
+.checkout-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+  align-items: start;
+  gap: 16px;
+}
+.checkout-layout > .panel {
+  padding: clamp(16px, 2.5vw, 26px);
+}
+.checkout-heading {
+  margin-bottom: 16px;
+}
+.checkout-heading p {
+  margin: 5px 0 0;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+.pass-options {
+  display: grid;
+  gap: 9px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.pass-options .pass-option {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  cursor: pointer;
+}
+.pass-option:has(:checked) {
+  border-color: var(--amber);
+  background: var(--soft);
+}
+.pass-option:has(:disabled) {
+  cursor: default;
+}
+.pass-option:has(:focus-visible) {
+  outline: 2px solid var(--amber);
+  outline-offset: 2px;
+}
+.pass-option input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+.checkout-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  flex: 0 0 34px;
+  background: var(--soft);
+  color: var(--accent);
+  border-radius: 8px;
+}
+.pass-name strong,
+.pass-name small {
+  display: block;
+}
+.pass-name small {
+  color: var(--muted);
+  margin-top: 3px;
+}
+.pass-price {
+  display: grid;
+  justify-items: end;
+  gap: 2px;
+  white-space: nowrap;
+}
+.pass-price strong {
+  font-size: 1.15rem;
+}
+.pass-price del {
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+.checkout-breakdown {
+  display: grid;
+  gap: 8px;
+  margin: 0 0 16px;
+  font-size: 0.9rem;
+}
+.checkout-breakdown > div,
+.checkout-total {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+.checkout-breakdown dd {
+  margin: 0;
+  white-space: nowrap;
+}
+.checkout-breakdown dt,
+.checkout-footnote {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.checkout-discount {
+  color: var(--accent);
+}
+.checkout-coupon {
+  display: grid;
+  gap: 5px;
+}
+.checkout-coupon > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px;
+}
+.checkout-coupon input {
+  min-width: 0;
+}
+.checkout-total {
+  margin: 16px 0 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  font-weight: 650;
+}
+.checkout-total strong {
+  font-size: 1.5rem;
+}
+.checkout-footnote {
+  margin: 11px 0 0;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+.checkout-notice {
+  margin: 12px 0 0;
+}
+.checkout-trial-copy {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.checkout-trial-copy p {
+  margin: 3px 0 0;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+@media (max-width: 900px) {
+  .checkout-layout {
+    grid-template-columns: 1fr;
+  }
+}
+@media (max-width: 390px) {
+  .pass-options .pass-option {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 8px;
+  }
+  .pass-option .checkout-icon {
+    display: none;
+  }
+}

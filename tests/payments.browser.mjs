@@ -71,7 +71,15 @@ try {
       else if (path === "/api/catalogue")
         data = { papers: [], chapters: [], questions: [] };
       else if (path === "/api/payments")
-        data = { mode: "test", allowed: true, plans: [offer], recent: [] };
+        data = {
+          mode: "test",
+          allowed: true,
+          plans: [
+            { ...offer, plan: "session", regular: 19900, amount: 9900 },
+            offer,
+          ],
+          recent: [],
+        };
       else if (path === "/api/payments/quote")
         data = { ...offer, amount: 35000, coupon: "OTHER" };
       else if (path === "/api/payments/orders") {
@@ -101,9 +109,21 @@ try {
     });
     await page.goto(site + "/subscription");
     const get = (name) => page.getByRole("button", { name, exact: true });
-    await get("Choose Seasonal Pass").click();
+    await page
+      .getByRole("radio", { name: "Session 1 Pass", exact: true })
+      .check();
+    await get("Pay ₹99 in Test Mode").waitFor();
+    await page
+      .getByRole("radio", { name: "Seasonal Pass", exact: true })
+      .check();
+    assert.equal(
+      await page
+        .getByRole("radio", { name: "Session 1 Pass", exact: true })
+        .isChecked(),
+      false,
+    );
     await page.getByRole("textbox", { name: "Coupon code" }).fill("OTHER");
-    await get("Apply coupon").click();
+    await get("Apply").click();
     const pay = get("Pay ₹350 in Test Mode");
     await pay.click();
     await get("Cancel test payment").click();
