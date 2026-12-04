@@ -172,7 +172,7 @@ function PracticeQuestion({ id, owner }: { id: string; owner: string }) {
   if (!q) return prompt.isError
     ? <p role="alert">Could not load the question. <button className="text-button" onClick={() => void prompt.refetch()}>Retry</button></p>
     : <QuestionSkeleton />;
-  const accepted = solution && !solution.gradingPending && solution.bonusMarks === undefined
+  const accepted = solution && !solution.gradingPending && typeof solution.bonusMarks !== "number"
     ? solution.acceptedAnswers ?? (solution.answer ? [solution.answer] : []) : undefined;
   return <>
     <QuestionContent question={q} />
