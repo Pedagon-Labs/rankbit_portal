@@ -4,6 +4,7 @@ import { createHmac, randomUUID } from "node:crypto";
 import { MongoClient } from "mongodb";
 import {
   nextPaymentState,
+  paymentService,
   paymentOutcome,
   paymentSettings,
   resolvePrice,
@@ -23,13 +24,12 @@ test("LASTMILE pricing is derived on the server; expired and invalid coupons are
     amount: 9900,
     coupon: "LASTMILE",
   });
-  assert.equal(
-    resolvePrice("seasonal", undefined, undefined, 0, true).amount,
-    18900,
-  );
+  assert.deepEqual(resolvePrice("seasonal", undefined, undefined, 0, true), {
+    plan: "seasonal", regular: 39900, amount: 18900, coupon: "LASTMILE",
+  });
   assert.equal(
     resolvePrice("seasonal", undefined, undefined, 0, false).amount,
-    37900,
+    39900,
   );
   assert.throws(
     () => resolvePrice("seasonal", "LASTMILE", undefined, 0, false),
@@ -54,8 +54,24 @@ test("LASTMILE pricing is derived on the server; expired and invalid coupons are
       1,
       true,
     ).amount,
-    34110,
+    35910,
   );
+});
+test("Live API credentials cannot enable checkout", async () => {
+  const payments = paymentService({ collection: () => ({}) }, paymentSettings({
+    RAZORPAY_KEY_ID: "rzp_live_fixture",
+    RAZORPAY_KEY_SECRET: "live-key-fixture",
+    RAZORPAY_WEBHOOK_SECRET: "test-webhook-fixture",
+    RAZORPAY_LIVE_WEBHOOK_SECRET: "live-webhook-fixture",
+    RAZORPAY_TEST_EMAILS: "qa@example.test",
+  }));
+  const user = { email: "qa@example.test" };
+  const overview = await payments.overview(user);
+  assert.equal(overview.allowed, false);
+  assert.deepEqual(overview.plans.map(({ amount, coupon }) => ({ amount, coupon })), [
+    { amount: 9900, coupon: "LASTMILE" }, { amount: 18900, coupon: "LASTMILE" },
+  ]);
+  await assert.rejects(payments.create(user, { plan: "seasonal" }), { status: 403 });
 });
 test("payment verification requires exact order, currency and captured amount; refunds take precedence", () => {
   const local = { providerOrder: link, amount: 18900 };
@@ -130,11 +146,13 @@ test(
     );
     const secret = "checkout-fixture-secret",
       webhook = "webhook-fixture-secret",
+      liveWebhook = "separate-live-webhook-fixture-secret",
       origin = "https://app.rankbit.in";
     const settings = paymentSettings({
       RAZORPAY_KEY_ID: "rzp_test_fixture",
       RAZORPAY_KEY_SECRET: secret,
       RAZORPAY_WEBHOOK_SECRET: webhook,
+      RAZORPAY_LIVE_WEBHOOK_SECRET: liveWebhook,
       RAZORPAY_TEST_EMAILS: "qa@example.test,second@example.test",
       RAZORPAY_TEST_LASTMILE: "true",
     });
@@ -330,6 +348,22 @@ test(
         "x-razorpay-event-id": "evt_duplicate",
         "x-razorpay-signature": hmac(webhook, raw),
       };
+      const localBeforeLive = await db.collection("payment_orders").findOne({ _id: created.body.id });
+      assert.equal((await request("/payments")).status, 401);
+      assert.equal((await request(hookPath, "GET")).status, 401);
+      assert.equal((await request(hookPath, "POST", raw, "", {}, true)).status, 400);
+      const liveEvent = { ...event, "x-razorpay-signature": hmac(liveWebhook, raw) };
+      assert.equal((await request(hookPath, "POST", raw + "\n", "", liveEvent, true)).status, 400);
+      const liveResults = await Promise.all([
+        request(hookPath, "POST", raw, "", liveEvent, true),
+        request(hookPath, "POST", raw, "", { ...liveEvent, Origin: "https://untrusted.example" }, true),
+      ]);
+      assert.deepEqual(liveResults.map((result) => result.status), [204, 204]);
+      const eventRecords = db.collection("payment_events");
+      assert.equal(await eventRecords.countDocuments({ mode: "live" }), 1);
+      assert.equal((await eventRecords.findOne({ mode: "live" })).status, "verification_only");
+      assert.deepEqual(await db.collection("payment_orders").findOne({ _id: created.body.id }), localBeforeLive);
+      assert.deepEqual((await call("/profile")).body.subscription, startingTrial);
       assert.equal(
         (await request(hookPath, "POST", raw + " ", "", event, true)).status,
         400,
@@ -343,7 +377,8 @@ test(
         concurrent.map((x) => x.status),
         [204, 204, 200],
       );
-      assert.equal(await db.collection("payment_events").countDocuments(), 1);
+      assert.equal(await eventRecords.countDocuments({ mode: "test" }), 1);
+      assert.equal(await eventRecords.countDocuments({ mode: "live" }), 1);
       const paid = (await call(p)).body;
       assert.equal(paid.status, "captured");
       assert.equal(paid.testAccessActive, true);

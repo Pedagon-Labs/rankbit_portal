@@ -102,7 +102,7 @@ const previewOffers: PlanOffer[] = [
   },
   {
     plan: "seasonal",
-    regular: 37900,
+    regular: 39900,
     amount: 18900,
     coupon: "LASTMILE",
     available: false,

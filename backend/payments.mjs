@@ -8,7 +8,7 @@ import { HttpError } from "./attempts.mjs";
 
 const plans = {
   session: { regular: 19900, promo: 9900 },
-  seasonal: { regular: 37900, promo: 18900 },
+  seasonal: { regular: 39900, promo: 18900 },
 };
 const events = new Set([
   "payment.authorized",
@@ -60,11 +60,12 @@ export function paymentSettings(env) {
     key: env.RAZORPAY_KEY_ID,
     secret: env.RAZORPAY_KEY_SECRET,
     webhook: env.RAZORPAY_WEBHOOK_SECRET,
+    liveWebhook: env.RAZORPAY_LIVE_WEBHOOK_SECRET,
     emails,
     activePlans,
     testHours,
     promoUntil: isoTime(env.RANKBIT_LASTMILE_EXPIRES_AT),
-    promoTest: env.RAZORPAY_TEST_LASTMILE === "true",
+    promoTest: env.RAZORPAY_TEST_LASTMILE !== "false",
   };
 }
 
@@ -151,6 +152,7 @@ export function paymentService(db, settings, gateway) {
   const orders = db.collection("payment_orders");
   const coupons = db.collection("payment_coupons");
   const received = db.collection("payment_events");
+  const liveWebhook = settings.liveWebhook !== settings.webhook ? settings.liveWebhook : undefined;
   const configured = Boolean(
     /^rzp_test_[A-Za-z0-9]+$/.test(settings.key ?? "") &&
     settings.secret &&
@@ -465,19 +467,19 @@ export function paymentService(db, settings, gateway) {
       return publicOrder(match ? await reconcile(local, match.id) : local);
     },
     async webhook(raw, signature, eventId) {
-      if (!configured)
-        throw new HttpError(503, "Test webhooks are unavailable.");
-      if (
-        !Buffer.isBuffer(raw) ||
-        !validSignature(settings.webhook, raw, signature)
-      )
+      if (!Buffer.isBuffer(raw))
         throw new HttpError(400, "Invalid webhook signature.");
+      const mode = validSignature(liveWebhook, raw, signature)
+        ? "live"
+        : configured && validSignature(settings.webhook, raw, signature) ? "test" : undefined;
+      if (!mode) throw new HttpError(400, "Invalid webhook signature.");
       if (
         typeof eventId !== "string" ||
         !/^[A-Za-z0-9_-]{1,120}$/.test(eventId)
       )
         throw new HttpError(400, "Missing webhook event identifier.");
-      if (await received.findOne({ _id: eventId, mode: "test" })) return;
+      const receiptId = mode === "live" ? "live:" + eventId : eventId;
+      if (await received.findOne({ _id: receiptId, mode })) return;
       let body;
       try {
         body = JSON.parse(raw.toString("utf8"));
@@ -490,6 +492,16 @@ export function paymentService(db, settings, gateway) {
       const paymentId = eventPayment?.id ?? refund?.payment_id;
       if (!validProviderId(paymentId, "pay"))
         throw new HttpError(400, "Webhook payment identifier is invalid.");
+      if (mode === "live") {
+        // This proves delivery and signature verification only. Live grants
+        // require a separately enabled checkout and order reconciliation.
+        await received.updateOne(
+          { _id: receiptId },
+          { $setOnInsert: { mode, event: body.event, verifiedAt: new Date(), status: "verification_only" } },
+          { upsert: true },
+        );
+        return;
+      }
       const orderId =
         eventPayment?.order_id ??
         (await provider("payments/" + paymentId)).order_id;

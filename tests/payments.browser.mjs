@@ -49,7 +49,7 @@ try {
     let confirmations = 0;
     const offer = {
       plan: "seasonal",
-      regular: 37900,
+      regular: 39900,
       amount: 18900,
       coupon: "LASTMILE",
       available: true,
