@@ -1,6 +1,6 @@
 # Razorpay Test Mode
 
-Checkout accepts only Razorpay Test Mode keys. Test orders and webhook events are isolated from trial and paid access. Captured test payments show a sandbox expiry, which defaults to 24 hours, and grant no real assessment access.
+Test Mode orders and webhook events are isolated from real entitlements. Captured test payments show a sandbox expiry, which defaults to 24 hours. Live checkout supports only an explicit QA allowlist.
 
 Checkout accepts only Razorpay Test Mode keys. Test orders, coupons, and webhook events are stored separately from trial and paid access. Captured test payments show a test pass expiry and never change real assessment access. Test passes last 24 hours by default.
 
@@ -18,7 +18,14 @@ Set automatic capture in the Razorpay **Test Mode** dashboard. Register the webh
 
 Configure the Live Mode webhook at the same URL with a distinct secret. Set `RAZORPAY_LIVE_WEBHOOK_SECRET` only in the restricted API environment. Keep the existing Test Mode credentials and `RAZORPAY_WEBHOOK_SECRET` separate. A browser opens the URL with GET. Razorpay delivers signed POST requests. Signature verification uses the raw request body and does not require a Clerk session or an Origin header.
 
-A valid Live Mode delivery creates an idempotent `verification_only` receipt in `payment_events` with `mode: "live"`. This receipt confirms delivery and signature verification. It does not reconcile an order, grant a pass, or enable checkout. Keep live checkout disabled while verifying delivery and before approving a separate live payment and fulfilment release.
+A valid Live Mode delivery without a matching Rankbit order creates an idempotent `verification_only` receipt in `payment_events`. For matched live orders, signed webhooks and authenticated status checks reconcile against the Live Mode Orders and Payments APIs. A captured order is the server-owned entitlement record. Verified refunds (including partial refunds) remove access from that order. Checkout dismissal remains resumable. An ambiguous order creation is held for reconciliation by receipt to avoid creating a second chargeable order.
+
+## Restricted live QA rollout
+
+- Add `RAZORPAY_LIVE_KEY_ID` and `RAZORPAY_LIVE_KEY_SECRET` in the restricted EC2 service environment. Keep the existing Test Mode values.
+- Set `RANKBIT_SESSION_PASS_EXPIRES_AT` and `RANKBIT_SEASONAL_PASS_EXPIRES_AT` to the approved timestamps, including the UTC offset. Each order keeps the expiry approved when it was created.
+- Set `RAZORPAY_LIVE_QA_EMAILS` to the existing verified Rankbit QA account email. Set `RAZORPAY_LIVE_QA_ENABLED=true` only when ready for an authorised real charge. Leaving it unset disables new live orders. Turning it off still allows reconciliation and refunds on existing orders.
+- Verify a real charge, signed webhook delivery, matching order capture, access after refresh, duplicate delivery, and a real refund before any public rollout. This implementation has no public checkout switch.
 
 For additional sandbox coupons, insert a document into `payment_coupons`. For example, `{_id:"PRACTICE10",mode:"test",active:true,type:"percent",value:10,expiresAt:ISODate("2027-01-31T18:29:59Z"),maxRedemptions:100,plans:["seasonal"]}`. Use `type:"fixed"` for a value in paise. A coupon replaces LASTMILE. A limited coupon reserves a slot when the order is created and the same buyer can reopen that order. Keep a reservation while a gateway order could still be paid. A definitive creation rejection releases the reservation. Investigate ambiguous creation by matching the Rankbit receipt before resetting it. A verified refund removes test access.
 

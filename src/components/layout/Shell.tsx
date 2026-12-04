@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { NavLink, Outlet, useLocation } from "react-router-dom";
+import { NavLink, Outlet } from "react-router-dom";
 import {
   LayoutGrid,
   Files,
@@ -26,6 +26,7 @@ import {
 import { Brand } from "../ui";
 import { usePortal, useProfile } from "../../stores/portal";
 import { AccessBadge } from "../../features/subscriptions/access";
+import NavbarAccess from "../../features/subscriptions/NavbarAccess";
 const sections = [
   {
     label: "STUDY",
@@ -68,14 +69,6 @@ export default function Shell() {
   const [drawer, setDrawer] = useState(false);
   const [popover, setPopover] = useState("");
   const [search, setSearch] = useState("");
-  const { pathname } = useLocation();
-  const current =
-    links.find(([to]) => to === pathname)?.[1] ??
-    (pathname.startsWith("/reports")
-      ? "Assessment report"
-      : pathname.startsWith("/papers")
-        ? "Previous-year papers"
-        : "Student portal");
   const toggle = (value: string) =>
     setPopover((p) => (p === value ? "" : value));
   return (
@@ -156,7 +149,7 @@ export default function Shell() {
           >
             <Menu size={20} />
           </button>
-          <span className="breadcrumb">{current}</span>
+          <NavbarAccess />
           <div className="toolbar">
             <button
               className="icon-button"

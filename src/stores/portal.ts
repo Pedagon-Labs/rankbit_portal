@@ -135,6 +135,10 @@ function edit(
 export function useProfile() {
   return usePortal(current);
 }
+export async function refreshAccess(owner: string, signal?: AbortSignal) {
+  const { subscription } = await api<{ subscription?: Subscription }>("/api/access", "GET", undefined, { signal });
+  if (!signal?.aborted) edit((p) => ({ ...p, subscription }), owner);
+}
 export async function completeOnboarding(input: {
   name: string;
   studentClass: string;

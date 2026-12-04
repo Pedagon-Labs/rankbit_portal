@@ -26,6 +26,8 @@ const normalize = (value) =>
     .trim()
     .toUpperCase();
 const isoTime = (value) => (value ? Date.parse(value) : NaN);
+const configuredExpiry = (value) =>
+  /(?:Z|[+-]\d\d:\d\d)$/i.test(value ?? "") ? Date.parse(value) : NaN;
 
 export function validSignature(secret, message, signature) {
   return (
@@ -61,6 +63,15 @@ export function paymentSettings(env) {
     secret: env.RAZORPAY_KEY_SECRET,
     webhook: env.RAZORPAY_WEBHOOK_SECRET,
     liveWebhook: env.RAZORPAY_LIVE_WEBHOOK_SECRET,
+    liveKey: env.RAZORPAY_LIVE_KEY_ID,
+    liveSecret: env.RAZORPAY_LIVE_KEY_SECRET,
+    liveQaEnabled: env.RAZORPAY_LIVE_QA_ENABLED === "true",
+    liveQaEmails: new Set((env.RAZORPAY_LIVE_QA_EMAILS ?? "")
+      .split(",").map((e) => e.trim().toLowerCase()).filter(Boolean)),
+    liveExpiry: {
+      session: configuredExpiry(env.RANKBIT_SESSION_PASS_EXPIRES_AT),
+      seasonal: configuredExpiry(env.RANKBIT_SEASONAL_PASS_EXPIRES_AT),
+    },
     emails,
     activePlans,
     testHours,
@@ -158,12 +169,17 @@ export function paymentService(db, settings, gateway) {
     settings.secret &&
     settings.webhook,
   );
-  const allowed = (user) => configured && settings.emails.has(user.email);
-  const assertAllowed = (user) => {
-    if (!allowed(user))
+  const liveConfigured = Boolean(liveWebhook && settings.liveKey?.startsWith("rzp_live_") &&
+    settings.liveSecret && settings.liveSecret !== settings.secret);
+  const allowed = (user, mode) => mode === "live"
+    ? liveConfigured && settings.liveQaEnabled && settings.liveQaEmails.has(user.email) &&
+      Object.values(settings.liveExpiry).every(Number.isFinite)
+    : configured && settings.emails.has(user.email);
+  const assertAllowed = (user, mode) => {
+    if (!allowed(user, mode))
       throw new HttpError(
         403,
-        "Test checkout is limited to authorized Rankbit accounts.",
+        "Checkout is limited to authorized Rankbit accounts.",
       );
   };
   const promo = () =>
@@ -173,18 +189,20 @@ export function paymentService(db, settings, gateway) {
   const publicOrder = (order) => ({
     id: order._id,
     orderId: order.providerOrder,
-    status: order.status,
+    status: order.mode === "live" && order.cancelledAt && order.status === "pending"
+      ? "cancelled" : order.status,
     plan: order.plan,
     amount: order.amount,
-    ...(order.expiry ? { testExpiresAt: order.expiry.getTime() } : {}),
-    testAccessActive:
-      order.status === "captured" &&
-      !!order.expiry &&
-      order.expiry.getTime() > Date.now(),
-    mode: "test",
+    ...(order.expiry ? { [order.mode === "live" ? "expiresAt" : "testExpiresAt"]: order.expiry.getTime() } : {}),
+    ...(order.mode === "test" ? {
+      testAccessActive: order.status === "captured" && order.expiry?.getTime() > Date.now(),
+    } : {}),
+    mode: order.mode,
   });
-  async function provider(path, body) {
-    if (gateway) return gateway(path, body);
+  async function provider(path, body, mode = "test") {
+    if (gateway) return gateway(path, body, mode);
+    const key = mode === "live" ? settings.liveKey : settings.key;
+    const secret = mode === "live" ? settings.liveSecret : settings.secret;
     let response;
     try {
       response = await fetch("https://api.razorpay.com/v1/" + path, {
@@ -193,7 +211,7 @@ export function paymentService(db, settings, gateway) {
         headers: {
           Authorization:
             "Basic " +
-            Buffer.from(settings.key + ":" + settings.secret).toString(
+            Buffer.from(key + ":" + secret).toString(
               "base64",
             ),
           ...(body ? { "Content-Type": "application/json" } : {}),
@@ -231,18 +249,41 @@ export function paymentService(db, settings, gateway) {
       coupon,
     };
   }
+  function livePrice(plan, code) {
+    if (!(settings.liveExpiry[plan] > Date.now()))
+      throw new HttpError(403, "This pass validity period has ended.");
+    if (normalize(code) && normalize(code) !== "LASTMILE")
+      throw new HttpError(400, "LASTMILE is the only coupon available for live QA.");
+    return resolvePrice(plan, "LASTMILE", undefined, Date.now(), true);
+  }
   async function reconcile(local, paymentId) {
     if (!validProviderId(paymentId, "pay"))
       throw new HttpError(400, "Invalid payment identifier.");
-    const [payment, order] = await Promise.all([
-      provider("payments/" + paymentId),
-      provider("orders/" + local.providerOrder),
+    const mode = local.mode;
+    const fetchPayment = () => Promise.all([
+      provider("payments/" + paymentId, undefined, mode),
+      provider("orders/" + local.providerOrder, undefined, mode),
     ]);
+    let [payment, order] = await fetchPayment();
     if (payment.id !== paymentId)
       throw new HttpError(409, "Payment identifier could not be verified.");
-    const observed = paymentOutcome(local, order, payment);
+    let observed = paymentOutcome(local, order, payment);
+    if (mode === "live" && payment.status === "authorized" && observed === "pending" &&
+        local.accessUntil?.getTime() > Date.now() && order.status !== "paid" &&
+        !["captured", "refunded"].includes(local.status)) {
+      try {
+        await provider("payments/" + paymentId + "/capture", { amount: local.amount, currency: "INR" }, mode);
+      } catch (error) {
+        // A concurrent callback, or Razorpay auto-capture, may have won.
+        [payment, order] = await fetchPayment();
+        if (payment.id !== paymentId || paymentOutcome(local, order, payment) !== "captured") throw error;
+      }
+      [payment, order] = await fetchPayment();
+      if (payment.id !== paymentId) throw new HttpError(409, "Payment identifier could not be verified.");
+      observed = paymentOutcome(local, order, payment);
+    }
     for (let retry = 0; retry < 5; retry++) {
-      const previous = await orders.findOne({ _id: local._id, mode: "test" });
+      const previous = await orders.findOne({ _id: local._id, mode });
       if (!previous) throw new HttpError(404, "Payment order unavailable.");
       const status = nextPaymentState(previous.status, observed);
       if (status === previous.status) return previous;
@@ -256,14 +297,16 @@ export function paymentService(db, settings, gateway) {
         $set: { status, paymentId, updatedAt: new Date() },
         $inc: { version: 1 },
       };
-      if (status === "captured")
-        update.$set.expiry = new Date(
-          Date.now() + settings.testHours * 3600000,
-        );
-      if (status === "captured" || status === "refunded")
-        update.$unset = { checkoutKey: "" };
+      if (status === "captured") {
+        update.$set.expiry = mode === "live" ? previous.accessUntil
+          : new Date(Date.now() + settings.testHours * 3600000);
+        update.$set.activatedAt = new Date();
+      }
+      update.$unset = { cancelledAt: "" };
+      if (status === "refunded" || (mode === "test" && status === "captured"))
+        update.$unset.checkoutKey = "";
       const saved = await orders.findOneAndUpdate(
-        { _id: previous._id, version: previous.version },
+        { _id: previous._id, mode, version: previous.version },
         update,
         { returnDocument: "after" },
       );
@@ -272,23 +315,26 @@ export function paymentService(db, settings, gateway) {
     throw new HttpError(409, "Payment status changed. Try again.");
   }
   async function owned(user, id) {
-    assertAllowed(user);
     const order = await orders.findOne({
       _id: id,
       owner: user._id,
-      mode: "test",
     });
     if (!order) throw new HttpError(404, "Payment order unavailable.");
+    if (order.mode === "test") assertAllowed(user, "test");
+    if (order.mode === "live" && !liveConfigured)
+      throw new HttpError(503, "Live payment reconciliation is unavailable.");
     return order;
   }
   return {
     async overview(user) {
-      const testAllowed = allowed(user);
-      const recent = testAllowed
+      const mode = allowed(user, "live") ? "live" : "test";
+      const canCheckout = allowed(user, mode);
+      const recentModes = [...(allowed(user, "test") ? ["test"] : []), ...(liveConfigured ? ["live"] : [])];
+      const recent = recentModes.length
         ? await orders
             .find({
               owner: user._id,
-              mode: "test",
+              mode: { $in: recentModes },
               providerOrder: { $exists: true },
             })
             .sort({ createdAt: -1 })
@@ -296,20 +342,22 @@ export function paymentService(db, settings, gateway) {
             .toArray()
         : [];
       return {
-        mode: "test",
-        allowed: testAllowed,
+        mode,
+        allowed: canCheckout,
         plans: Object.entries(plans).map(([plan, spec]) => ({
           plan,
           regular: spec.regular,
-          amount: promo() ? spec.promo : spec.regular,
-          coupon: promo() ? "LASTMILE" : null,
-          available: testAllowed && settings.activePlans.has(plan),
+          amount: mode === "live" || promo() ? spec.promo : spec.regular,
+          coupon: mode === "live" || promo() ? "LASTMILE" : null,
+          available: canCheckout && (mode === "live"
+            ? settings.liveExpiry[plan] > Date.now() : settings.activePlans.has(plan)),
         })),
         recent: recent.map(publicOrder),
       };
     },
-    async quote(user, { plan, code }) {
-      assertAllowed(user);
+    async quote(user, { plan, code, mode = "test" }) {
+      assertAllowed(user, mode);
+      if (mode === "live") return livePrice(plan, code);
       if (!settings.activePlans.has(plan))
         throw new HttpError(403, "This pass is not enabled for the test.");
       const { price, coupon } = await pricing(plan, code);
@@ -323,19 +371,26 @@ export function paymentService(db, settings, gateway) {
         );
       return price;
     },
-    async create(user, { plan, code }) {
-      assertAllowed(user);
-      if (!settings.activePlans.has(plan))
+    async create(user, { plan, code, mode = "test" }) {
+      assertAllowed(user, mode);
+      if (mode === "test" && !settings.activePlans.has(plan))
         throw new HttpError(403, "This pass is not enabled for the test.");
-      const { price, coupon } = await pricing(plan, code);
+      const { price, coupon } = mode === "live" ? { price: livePrice(plan, code) } : await pricing(plan, code);
+      const key = mode === "live" ? settings.liveKey : settings.key;
+      const accessUntil = mode === "live" ? new Date(settings.liveExpiry[plan]) : undefined;
       const checkoutKey = createHash("sha256")
         .update(
-          JSON.stringify([user._id, price.plan, price.amount, price.coupon]),
+          JSON.stringify([user._id, price.plan, price.amount, price.coupon,
+            ...(mode === "live" ? [mode, accessUntil.toISOString()] : [])]),
         )
         .digest("hex");
-      const previous = await orders.findOne({ checkoutKey, mode: "test" });
+      const previous = await orders.findOne({ checkoutKey, mode });
+      if (mode === "live" && previous?.status === "captured")
+        throw new HttpError(409, "This pass is already paid.");
+      if (previous?.providerOrder && previous.cancelledAt && previous.status === "pending")
+        await orders.updateOne({ _id: previous._id, mode, status: "pending" }, { $unset: { cancelledAt: "" } });
       if (previous?.providerOrder)
-        return { ...publicOrder(previous), key: settings.key, ...price };
+        return { ...publicOrder(previous), key, ...price };
       if (previous)
         throw new HttpError(
           409,
@@ -344,7 +399,8 @@ export function paymentService(db, settings, gateway) {
       const record = {
         _id: "rb_" + randomBytes(15).toString("hex"),
         owner: user._id,
-        mode: "test",
+        mode,
+        ...(accessUntil && { accessUntil }),
         ...price,
         currency: "INR",
         checkoutKey,
@@ -399,7 +455,7 @@ export function paymentService(db, settings, gateway) {
           currency: "INR",
           receipt: record._id,
           partial_payment: false,
-        });
+        }, mode);
         if (
           !validProviderId(order.id, "order") ||
           order.receipt !== record._id ||
@@ -408,11 +464,11 @@ export function paymentService(db, settings, gateway) {
         )
           throw new HttpError(502, "Razorpay returned an unexpected order.");
         const saved = await orders.findOneAndUpdate(
-          { _id: record._id },
+          { _id: record._id, mode },
           { $set: { providerOrder: order.id, status: "pending" } },
           { returnDocument: "after" },
         );
-        return { ...publicOrder(saved), key: settings.key, ...price };
+        return { ...publicOrder(saved), key, ...price };
       } catch (error) {
         if (error.definitive || error.status === 409 || error.status === 400) {
           if (reserved)
@@ -438,7 +494,7 @@ export function paymentService(db, settings, gateway) {
         local.providerOrder !== input.orderId ||
         !validProviderId(input.paymentId, "pay") ||
         !validSignature(
-          settings.secret,
+          local.mode === "live" ? settings.liveSecret : settings.secret,
           local.providerOrder + "|" + input.paymentId,
           input.signature,
         )
@@ -451,7 +507,7 @@ export function paymentService(db, settings, gateway) {
       if (!local.providerOrder || local.status === "refunded")
         return publicOrder(local);
       const payments = await provider(
-        "orders/" + local.providerOrder + "/payments",
+        "orders/" + local.providerOrder + "/payments", undefined, local.mode,
       );
       const match =
         payments.items?.find(
@@ -466,6 +522,13 @@ export function paymentService(db, settings, gateway) {
         payments.items?.find((p) => p.status === "failed");
       return publicOrder(match ? await reconcile(local, match.id) : local);
     },
+    async cancel(user, id) {
+      const local = await owned(user, id);
+      if (local.mode === "live") await orders.updateOne(
+        { _id: id, mode: "live", status: "pending" },
+        { $set: { cancelledAt: new Date() } },
+      );
+    },
     async webhook(raw, signature, eventId) {
       if (!Buffer.isBuffer(raw))
         throw new HttpError(400, "Invalid webhook signature.");
@@ -479,7 +542,7 @@ export function paymentService(db, settings, gateway) {
       )
         throw new HttpError(400, "Missing webhook event identifier.");
       const receiptId = mode === "live" ? "live:" + eventId : eventId;
-      if (await received.findOne({ _id: receiptId, mode })) return;
+      if (await received.findOne({ _id: receiptId, mode, processedAt: { $exists: true } })) return;
       let body;
       try {
         body = JSON.parse(raw.toString("utf8"));
@@ -492,9 +555,15 @@ export function paymentService(db, settings, gateway) {
       const paymentId = eventPayment?.id ?? refund?.payment_id;
       if (!validProviderId(paymentId, "pay"))
         throw new HttpError(400, "Webhook payment identifier is invalid.");
-      if (mode === "live") {
-        // This proves delivery and signature verification only. Live grants
-        // require a separately enabled checkout and order reconciliation.
+      let orderId = eventPayment?.order_id ?? body.payload?.order?.entity?.id;
+      if (!orderId && (mode === "test" || liveConfigured))
+        orderId = (await provider("payments/" + paymentId, undefined, mode)).order_id;
+      const local = validProviderId(orderId, "order")
+        ? await orders.findOne({ mode, providerOrder: orderId }) : undefined;
+      if (mode === "live" && !liveConfigured && (local || (!orderId &&
+          await orders.findOne({ mode: "live" }, { projection: { _id: 1 } }))))
+        throw new HttpError(503, "Live payment reconciliation is unavailable.");
+      if (mode === "live" && !local) {
         await received.updateOne(
           { _id: receiptId },
           { $setOnInsert: { mode, event: body.event, verifiedAt: new Date(), status: "verification_only" } },
@@ -502,26 +571,21 @@ export function paymentService(db, settings, gateway) {
         );
         return;
       }
-      const orderId =
-        eventPayment?.order_id ??
-        (await provider("payments/" + paymentId)).order_id;
       if (!validProviderId(orderId, "order"))
         throw new HttpError(400, "Webhook order identifier is invalid.");
-      const local = await orders.findOne({
-        mode: "test",
-        providerOrder: orderId,
-      });
       if (!local) return;
-      await reconcile(local, paymentId);
-      try {
-        await received.insertOne({
-          _id: eventId,
-          mode: "test",
-          processedAt: new Date(),
-        });
-      } catch (error) {
-        if (error.code !== 11000) throw error;
-      }
+      const saved = await reconcile(local, paymentId);
+      if (mode === "live" && saved.paymentId === paymentId &&
+          body.event === "refund.processed" && saved.status !== "refunded")
+        throw new HttpError(503, "Razorpay has not confirmed the refund yet.");
+      if (mode === "live" && saved.status === "pending" &&
+          ["payment.captured", "order.paid", "refund.processed"].includes(body.event))
+        throw new HttpError(503, "Razorpay payment status has not caught up.");
+      await received.updateOne(
+        { _id: receiptId },
+        [{ $set: { mode, status: "processed", processedAt: { $ifNull: ["$processedAt", new Date()] } } }],
+        { upsert: true },
+      );
     },
   };
 }

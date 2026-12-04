@@ -129,10 +129,10 @@ export function attemptService(db) {
     return values.sort().join(",");
   }
   return {
-    async start(user, input) {
+    async start(user, input, access) {
       const at = now();
-      if (!user.trialExpires || new Date(user.trialExpires).getTime() <= at)
-        throw new HttpError(403, "Activate your trial to start an assessment.");
+      if (!access || access.expiry <= at)
+        throw new HttpError(403, "Activate a trial or pass to start an assessment.");
       const catalogue = await bank.findOne(
         { _id: "current" },
         { projection: { papers: 1, chapters: 1 } },

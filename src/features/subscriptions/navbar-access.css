@@ -1,0 +1,31 @@
+.navbar-access {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .15rem .5rem;
+  color: var(--text);
+  font-size: .875rem;
+}
+.navbar-access strong { font-weight: 650; }
+.navbar-access-countdown {
+  background: var(--soft);
+  color: var(--accent);
+  padding: .15rem .4rem;
+  border-radius: .3rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.navbar-access small { color: var(--muted); }
+.navbar-access a {
+  border: 1px solid var(--line);
+  border-radius: .35rem;
+  padding: .15rem .4rem;
+  white-space: nowrap;
+}
+@media (max-width: 800px) {
+  .navbar-access { margin-inline-end: auto; }
+  .navbar-access small { display: none; }
+}
+@media (max-width: 420px) {
+  .navbar-access { font-size: .78rem; }
+}

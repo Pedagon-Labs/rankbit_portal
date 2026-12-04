@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { CalendarDays, ShieldCheck, Ticket, Tag } from "lucide-react";
 import "./checkout.css";
 import { api, usingApi } from "../../services/api";
+import { refreshAccess, useProfile } from "../../stores/portal";
 
 type Plan = "session" | "seasonal";
 type Quote = { plan: Plan; regular: number; amount: number; coupon?: string };
@@ -12,12 +13,14 @@ type Order = {
   orderId: string;
   plan: Plan;
   amount: number;
-  status: "pending" | "failed" | "captured" | "refunded";
+  status: "pending" | "cancelled" | "failed" | "captured" | "refunded";
+  mode?: "test" | "live";
+  expiresAt?: number;
   testExpiresAt?: number;
   testAccessActive: boolean;
 };
 type OpenOrder = Order & Quote & { key: string };
-type Overview = { allowed: boolean; plans: PlanOffer[]; recent: Order[] };
+type Overview = { allowed: boolean; mode?: "test" | "live"; plans: PlanOffer[]; recent: Order[] };
 type RazorpayReply = {
   razorpay_payment_id: string;
   razorpay_order_id: string;
@@ -82,6 +85,13 @@ function loadCheckout() {
   return checkoutLoader;
 }
 function message(order: Order) {
+  if (order.mode === "live" && order.status === "captured")
+    return (order.expiresAt ?? 0) > Date.now()
+      ? "Payment verified. Your pass is active."
+      : "Payment verified. The pass validity period has ended.";
+  if (order.mode === "live" && order.status === "refunded")
+    return "Payment refunded. Access from this payment has ended.";
+  if (order.status === "cancelled") return "Checkout cancelled. You can resume this order.";
   if (order.status === "captured")
     return order.testAccessActive
       ? "Test payment verified. The test pass is active."
@@ -109,13 +119,19 @@ const previewOffers: PlanOffer[] = [
   },
 ];
 export default function Checkout() {
+  const owner = useProfile()?.user.id;
   const overview = useQuery({
-    queryKey: ["payment-overview"],
+    queryKey: ["payment-overview", owner],
     queryFn: () => api<Overview>("/api/payments"),
     enabled: usingApi,
     staleTime: 10000,
     gcTime: 0,
   });
+  const live = overview.data?.mode === "live";
+  const updateAccess = (order: Order) => {
+    if (owner && order.mode === "live" && ["captured", "refunded"].includes(order.status))
+      void refreshAccess(owner).catch(() => undefined);
+  };
   const [selected, setSelected] = useState<Plan>();
   const [code, setCode] = useState("");
   const [applied, setApplied] = useState("");
@@ -140,6 +156,8 @@ export default function Checkout() {
       running = true;
       try {
         const order = await api<Order>("/api/payments/orders/" + pending);
+        if (!ignore && owner && order.mode === "live" && ["captured", "refunded"].includes(order.status))
+          void refreshAccess(owner).catch(() => undefined);
         if (!ignore && order.status !== "pending") {
           setNotice(message(order));
           setPending(undefined);
@@ -156,7 +174,7 @@ export default function Checkout() {
       ignore = true;
       window.clearInterval(timer);
     };
-  }, [pending, overview.refetch]);
+  }, [pending, overview.refetch, owner]);
 
   function select(plan: PlanOffer) {
     setSelected(plan.plan);
@@ -176,6 +194,7 @@ export default function Checkout() {
         await api<Quote>("/api/payments/quote", "POST", {
           plan: offer.plan,
           code: value || undefined,
+          ...(live && { mode: "live" }),
         }),
       );
       setApplied(value);
@@ -199,6 +218,7 @@ export default function Checkout() {
       const order = await api<OpenOrder>("/api/payments/orders", "POST", {
         plan: offer.plan,
         code: applied || undefined,
+        ...(live && { mode: "live" }),
       });
       setQuote(order);
       if (order.amount !== quote.amount) {
@@ -219,7 +239,7 @@ export default function Checkout() {
         amount: order.amount,
         currency: "INR",
         name: "Rankbit",
-        description: titles[order.plan] + " · Test Mode",
+        description: titles[order.plan] + (live ? " · Live QA" : " · Test Mode"),
         theme: { color: "#bf801c" },
         handler: async (result) => {
           handled = true;
@@ -235,6 +255,7 @@ export default function Checkout() {
               },
             );
             setNotice(message(verified));
+            updateAccess(verified);
             if (verified.status === "pending") setPending(order.id);
           } catch {
             setNotice(
@@ -249,6 +270,9 @@ export default function Checkout() {
         modal: {
           ondismiss: () => {
             if (!handled) {
+              if (!failed && order.mode === "live")
+                void api("/api/payments/orders/" + order.id + "/cancel", "POST")
+                  .catch(() => undefined);
               setNotice(
                 failed
                   ? "Payment failed. You can retry checkout."
@@ -277,6 +301,7 @@ export default function Checkout() {
     try {
       const order = await api<Order>("/api/payments/orders/" + id);
       setNotice(message(order));
+      updateAccess(order);
       if (order.status === "pending") setPending(id);
       void overview.refetch();
     } catch (error) {
@@ -366,7 +391,7 @@ export default function Checkout() {
                     </div>
                   )}
                 </dl>
-                <form onSubmit={apply} className="checkout-coupon">
+                {!live && <form onSubmit={apply} className="checkout-coupon">
                   <label htmlFor="rankbit-coupon">Coupon code</label>
                   <div>
                     <input
@@ -384,7 +409,7 @@ export default function Checkout() {
                       Apply
                     </button>
                   </div>
-                </form>
+                </form>}
                 <div className="checkout-total">
                   <span>Total</span>
                   <strong>{money(quote.amount)}</strong>
@@ -397,11 +422,11 @@ export default function Checkout() {
                 >
                   {busy
                     ? "Processing…"
-                    : "Pay " + money(quote.amount) + " in Test Mode"}
+                    : "Pay " + money(quote.amount) + (live ? " · Live QA" : " in Test Mode")}
                 </button>
                 <p className="checkout-footnote">
-                  <ShieldCheck size={16} aria-hidden="true" /> Razorpay Test
-                  Mode · No real charge
+                  <ShieldCheck size={16} aria-hidden="true" />
+                  {live ? "Razorpay Live QA · Real charge" : "Razorpay Test Mode · No real charge"}
                 </p>
               </>
             ) : (
@@ -429,7 +454,7 @@ export default function Checkout() {
       )}
       {!!overview.data?.recent.length && (
         <section className="panel">
-          <h2>Recent test payments</h2>
+          <h2>Recent payments</h2>
           {overview.data.recent.map((order) => (
             <div key={order.id} className="row wrap between">
               <p>

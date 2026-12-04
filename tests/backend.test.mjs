@@ -245,6 +245,20 @@ test(
       assert.equal(saved.trialExpires - saved.trialStartedAt, 86400000);
       assert.equal(saved.onboardingCompletedAt.getTime(), saved.trialStartedAt.getTime());
       assert.equal((await onboard({ name: "Changed again", studentClass: "dropper" })).body.user.name, "Edited name");
+      const status = () => request("/api/access", "GET", undefined, other);
+      assert.equal((await status()).body.subscription.plan, "trial");
+      await users.updateOne({ _id: pendingUser }, { $set: {
+        subscription: { plan: "session", expiry: new Date(Date.now() + 3600000) },
+      } });
+      assert.equal((await status()).body.subscription.plan, "session");
+      assert.equal((await request("/api/profile", "GET", undefined, other)).body.subscription.plan, "session");
+      await users.updateOne({ _id: pendingUser }, { $set: {
+        subscription: { plan: "seasonal", expiry: Date.now() + 3600000, payment: "success" },
+      } });
+      assert.equal((await status()).body.subscription.plan, "seasonal");
+      await users.updateOne({ _id: pendingUser }, { $set: { "subscription.payment": "pending" } });
+      assert.equal((await status()).body.subscription.plan, "trial");
+      await users.updateOne({ _id: pendingUser }, { $unset: { subscription: "" } });
       for (const studentClass of ["class-11", "class-12", "dropper"]) {
         const who = clerk.identity(studentClass + "@example.test");
         await request("/api/profile", "GET", undefined, who);

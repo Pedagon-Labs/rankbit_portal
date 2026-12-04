@@ -5,6 +5,7 @@ import { rateLimit } from "express-rate-limit";
 import { z } from "zod";
 import { attemptService, HttpError, promptProjection, publicQuestion } from "./attempts.mjs";
 import { accountService, clerkAuthentication, publicUser } from "./auth.mjs";
+import { currentAccess } from "./access.mjs";
 const day = 86400000;
 const onboardingSchema = z.strictObject({
   name: z.string().trim().min(1).max(80),
@@ -175,18 +176,17 @@ export function createApp({
     next();
   });
 
-  const access = (user) =>
-    user?.trialExpires
-      ? { plan: "trial", expiry: new Date(user.trialExpires).getTime() }
-      : undefined;
   const profile = async (user) => ({
     user: publicUser(user),
     ...(user.onboardingRequired === true ? { onboardingRequired: true } : {}),
     attempts: user.onboardingRequired === true ? [] : await attempts.list(user._id),
     bookmarks: user.onboardingRequired === true ? [] : user.bookmarks ?? [],
-    subscription: access(user),
+    subscription: await currentAccess(db, user),
   });
   app.get("/api/profile", async (req, res) => res.json(await profile(req.user)));
+  app.get("/api/access", async (req, res) => {
+    res.json({ subscription: await currentAccess(db, req.user) });
+  });
   app.post("/api/onboarding", async (req, res) => {
     const input = check(onboardingSchema, req.body);
     const id = req.user._id;
@@ -219,10 +219,10 @@ export function createApp({
       { $set: { trialExpires: new Date(Date.now() + day) } },
     );
     res.json(
-      access(
+      await currentAccess(db,
         await users.findOne(
           { _id: req.user._id },
-          { projection: { trialExpires: 1 } },
+          { projection: { trialExpires: 1, subscription: 1 } },
         ),
       ),
     );
@@ -230,6 +230,7 @@ export function createApp({
   const purchase = z.strictObject({
     plan: z.enum(["session", "seasonal"]),
     code: z.string().max(32).optional(),
+    mode: z.enum(["test", "live"]).optional(),
   });
   const orderId = z.string().regex(/^rb_[a-f0-9]{30}$/);
   app.get("/api/payments", async (req, res) =>
@@ -246,6 +247,10 @@ export function createApp({
   app.get("/api/payments/orders/:id", limit(40, 60_000), async (req, res) =>
     res.json(await payments.status(req.user, check(orderId, req.params.id))),
   );
+  app.post("/api/payments/orders/:id/cancel", limit(30, 60_000), async (req, res) => {
+    await payments.cancel(req.user, check(orderId, req.params.id));
+    res.json({ ok: true });
+  });
   app.post(
     "/api/payments/orders/:id/confirm",
     limit(30, 60_000),
@@ -308,7 +313,7 @@ export function createApp({
   app.post("/api/attempts", limit(30, 60_000), async (req, res) =>
     res
       .status(201)
-      .json(await attempts.start(req.user, check(startSchema, req.body))),
+      .json(await attempts.start(req.user, check(startSchema, req.body), await currentAccess(db, req.user))),
   );
   app.get("/api/attempts/:id", async (req, res) =>
     res.json(await attempts.get(req.user._id, check(z.uuid(), req.params.id))),
