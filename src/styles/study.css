@@ -20,9 +20,6 @@
 .study-layout p {
   margin: 0;
 }
-.report-overview,
-.report-charts,
-.report-metrics,
 .report-review-grid,
 .practice-bank-grid {
   display: grid;
@@ -40,73 +37,9 @@
   font-size: clamp(1.35rem, 3vw, 1.85rem);
 }
 .study-report-header p,
-.report-subject-detail,
 .practice-question-link small,
 .practice-chapter small {
   color: var(--muted);
-}
-.report-overview {
-  grid-template-columns: minmax(0, 13fr) minmax(0, 7fr);
-  align-items: start;
-}
-.report-charts {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-.report-chart {
-  display: grid;
-  align-content: start;
-  justify-items: center;
-  gap: 5px;
-  text-align: center;
-  padding: 8px;
-}
-.report-chart h3 {
-  font-size: 0.96rem;
-}
-.report-doughnut {
-  position: relative;
-  display: grid;
-  place-items: center;
-  width: 116px;
-  height: 116px;
-}
-.report-doughnut .recharts-sector {
-  cursor: pointer;
-}
-.report-doughnut .recharts-tooltip-wrapper {
-  z-index: 1;
-  font-size: 0.75rem;
-}
-.report-doughnut-total {
-  position: absolute;
-  display: grid;
-  pointer-events: none;
-}
-.report-doughnut-total strong {
-  font-size: 1.4rem;
-}
-.report-chart-counts,
-.study-legend {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
-  justify-content: center;
-}
-.study-legend {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  justify-content: flex-start;
-  font-size: 0.8rem;
-}
-.report-charts > .study-legend,
-.report-note {
-  grid-column: 1 / -1;
-}
-.study-legend li {
-  display: flex;
-  align-items: center;
-  gap: 4px;
 }
 .study-outcome {
   display: inline-flex;
@@ -143,9 +76,6 @@
   outline-offset: -2px;
   font-weight: 700;
 }
-.report-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.report-metrics .stat { min-width: 0; padding: 10px; }
-.report-metrics .stat strong { font-size: clamp(1rem, 2vw, 1.55rem); }
 .study-disclosure > summary {
   cursor: pointer;
   font-weight: 650;
@@ -182,7 +112,6 @@
   padding: 3px;
 }
 .report-question-grid button { min-height: 34px; }
-.report-palette-toggle { display: none; }
 .report-workspace:focus { outline: 1px solid var(--accent); }
 .study-question {
   padding: 10px;
@@ -286,9 +215,6 @@
   }
 }
 @media (max-width: 900px) {
-  .report-overview, .report-review-grid, .practice-bank-grid.has-question { grid-template-columns: minmax(0, 1fr); }
-  .report-palette-toggle { display: inline-flex; justify-self: start; }
-  .report-review-palette { position: static; }
-  .report-review-palette:not(.is-open) { display: none; }
+  .practice-bank-grid.has-question { grid-template-columns: minmax(0, 1fr); }
   .practice-bank-grid.has-question > div:first-child { display: none; }
 }

@@ -167,11 +167,10 @@ try {
   assert.ok(
     await page.getByText(score + " / " + maximum, { exact: true }).isVisible(),
   );
-  await page.getByRole("region", { name: "Question review" }).getByLabel("Outcome").selectOption("pending");
+  const overall = page.getByRole("region", { name: "Performance overview" });
+  await overall.getByRole("button", { name: /^Ungraded / }).click();
   await page.getByText("Answer key pending", { exact: true }).first().waitFor();
-  const overall = page.getByRole("article", { name: "Overall performance" });
-  assert.equal(Number(await overall.locator(".report-doughnut-total strong").textContent()), paper.questionIds.length);
-  const counts = await overall.locator(".report-chart-counts button").allTextContents();
+  const counts = await overall.locator(".report-outcome-controls button").allTextContents();
   assert.equal(counts.reduce((total, label) => total + Number(label.match(/\d+$/)?.[0]), 0), paper.questionIds.length);
   const review = page.getByRole("region", { name: "Question review" });
   await review.getByLabel("Outcome").selectOption("");

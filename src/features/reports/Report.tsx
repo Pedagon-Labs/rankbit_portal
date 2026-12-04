@@ -10,19 +10,18 @@ import {
 import {
   QuestionContent,
   answerLabel,
-  RichContent,
-  AnswerKey,
   Explanation,
 } from "../../components/assessment/QuestionContent";
 import { QuestionOptions } from "../../components/assessment/QuestionOptions";
 import { QuestionSkeleton } from "../../components/assessment/QuestionSkeleton";
 import { usePortal, useProfile } from "../../stores/portal";
-import { chapterOf, subjectOf, useChapters, usePapers } from "../../hooks/data";
+import { chapterOf, subjectOf, useQuestion, useChapters, usePapers } from "../../hooks/data";
 import { subjects, type Attempt, type Result, type Subject } from "../../types";
 import { groupPerformance, summarize } from "../assessment/engine";
 import { canStudy } from "../subscriptions/access";
 import { loadReview } from "../../services/catalogue";
-import { OutcomeLegend, outcomeLabels, outcomes, outcomeSymbols, PerformanceChart } from "./PerformanceChart";
+import { outcomeLabels, outcomes, outcomeSymbols, ScoreSummary } from "./ScoreSummary";
+import "./report.css";
 import "../../styles/study.css";
 type Group = ReturnType<typeof groupPerformance>[number];
 export function PerformanceTable({
@@ -98,14 +97,13 @@ function AssessmentReport({ attempt, result }: { attempt: Attempt; result: Resul
   const [chapter, setChapter] = useState("");
   const [status, setStatus] = useState("");
   const [selected, setSelected] = useState("");
-  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [analysisOpen, setAnalysisOpen] = useState(false);
+  const palette = useRef<HTMLDivElement>(null);
   const workspace = useRef<HTMLElement>(null);
-  const questionHeading = useRef<HTMLHeadingElement>(null);
-  const { rows, marks, maximum } = result;
+  const { rows } = result;
   const numbers = new Map(attempt.config.ids.map((id, index) => [id, index + 1]));
   const paper = attempt.config.source === "paper" ? papers.find(p => p.id === attempt.config.sourceId) : undefined;
   const stats = summarize(rows);
-  const bonus = rows.filter(row => row.outcome === "dropped");
   const chapterNames = new Map(chapters.map(c => [c.id, c.name]));
   const groups = subjects.map(name => ({ name, rows: rows.filter(row => subjectOf(row.id) === name) }));
   const review = rows.filter(row =>
@@ -120,21 +118,40 @@ function AssessmentReport({ attempt, result }: { attempt: Attempt; result: Resul
   const finishedAttempt = attempt.id;
 
   useEffect(() => {
+    if (analysisOpen) return;
     for (const id of [next, previous]) {
       if (id) void client.prefetchQuery(reportQuestion(owner, finishedAttempt, id));
     }
-  }, [client, owner, finishedAttempt, current?.id, next, previous]);
+  }, [analysisOpen, client, owner, finishedAttempt, current?.id, next, previous]);
+
+  useEffect(() => () => {
+    client.removeQueries({ queryKey: ["report-question", owner, finishedAttempt] });
+  }, [client, owner, finishedAttempt]);
+
+  useEffect(() => {
+    const grid = palette.current;
+    const active = grid?.querySelector('[aria-current="step"]');
+    if (!grid || !active) return;
+    const bounds = grid.getBoundingClientRect();
+    const cell = active.getBoundingClientRect();
+    const left = cell.right > bounds.right ? cell.right - bounds.right + 4 : Math.min(0, cell.left - bounds.left - 4);
+    const top = cell.bottom > bounds.bottom ? cell.bottom - bounds.bottom + 4 : Math.min(0, cell.top - bounds.top - 4);
+    if (left || top) grid.scrollBy({ left, top });
+  }, [analysisOpen, current?.id, review.length]);
 
   function filter(targetSubject: Subject | "", targetChapter = "", outcome = "", question = "", jump = false) {
     setSubject(targetSubject);
     setChapter(targetChapter);
     setStatus(outcome);
     setSelected(question);
-    if (jump) workspace.current?.focus();
+    if (jump) {
+      setAnalysisOpen(false);
+      requestAnimationFrame(() => workspace.current?.focus());
+    }
   }
 
   return (
-    <div className="study-layout">
+    <div className="study-layout assessment-report">
       <header className="study-report-header">
         <div><span className="eyebrow">Assessment report</span><h1>{attempt.config.title}</h1>
           <p>{paper && <>{dateLabel(paper.date)} · Session {paper.session} · Shift {paper.shift} · </>}
@@ -146,28 +163,16 @@ function AssessmentReport({ attempt, result }: { attempt: Attempt; result: Resul
           if (id) navigate("/assessment/" + id);
         }}>Reattempt</button>
       </header>
-      <section aria-label="Performance overview" className="report-overview">
-        <div className="report-charts">
-          <PerformanceChart name="Overall performance" overall rows={rows} active={subject ? undefined : status}
-            select={outcome => filter("", "", outcome)} />
-          {groups.map(group => <PerformanceChart key={group.name} name={group.name} rows={group.rows}
-            active={subject === group.name && !chapter ? status : undefined}
-            select={outcome => filter(group.name, "", outcome)} />)}
-          <OutcomeLegend />
-        </div>
-        <div className="report-metrics">
-          {[
-            ["Total score", marks + " / " + maximum],
-            ["Accuracy", stats.graded ? stats.accuracy + "%" : "—"],
-            ["Total time", duration(stats.ms)],
-            ["Questions attempted", stats.attempted + " / " + rows.length],
-          ].map(([label, value]) => <div className="panel stat" key={label}><small>{label}</small><strong>{value}</strong></div>)}
-          {(bonus.length > 0 || stats.pending > 0) && <div className="notice report-note">
-            {bonus.length > 0 && <p>{bonus.reduce((sum, row) => sum + row.marks, 0)} bonus marks across {bonus.length} questions.</p>}
-            {stats.pending > 0 && <p>{stats.pending} ungraded questions are excluded from scoring and accuracy.</p>}
-          </div>}
-        </div>
-      </section>
+      <ScoreSummary result={result} active={status} select={outcome => filter("", "", outcome, "", true)} />
+      <div className="report-view-controls" role="group" aria-label="Report view">
+        <button type="button" aria-pressed={!analysisOpen} onClick={() => setAnalysisOpen(false)}>Question review</button>
+        <button type="button" aria-pressed={analysisOpen} onClick={() => setAnalysisOpen(true)}>Performance breakdown</button>
+      </div>
+      {analysisOpen ? <div className="report-breakdown">
+        <section className="panel">
+          <h2>Subject performance</h2>
+          <PerformanceTable groups={groupPerformance(rows, subjectOf)} />
+        </section>
       <details className="panel study-disclosure">
         <summary>Chapter-wise analysis</summary>
         {groups.map(group => {
@@ -203,13 +208,20 @@ function AssessmentReport({ attempt, result }: { attempt: Attempt; result: Resul
           })}</div>
         </div>
       </details>
-      <section className="panel report-workspace" ref={workspace} tabIndex={-1} aria-labelledby="question-review-heading">
+      </div> : <section className="panel report-workspace" ref={workspace} tabIndex={-1} aria-labelledby="question-review-heading">
         <div className="panel-title"><h2 id="question-review-heading">Question review</h2></div>
-        <button className="button secondary report-palette-toggle" aria-expanded={paletteOpen} aria-controls="report-palette"
-          onClick={() => setPaletteOpen(open => !open)}>Question palette · {review.length} matching</button>
         <div className="report-review-grid">
-          <aside id="report-palette" className={"report-review-palette" + (paletteOpen ? " is-open" : "")}>
-            <div className="filters">
+          <aside aria-label="Question palette" className="report-review-palette">
+            <div className="report-palette-heading"><h3>Questions</h3><small>{review.length} of {rows.length}</small></div>
+            <div className="report-question-grid" ref={palette}>{review.map(row => <button key={row.id}
+              className={"study-outcome " + row.outcome} aria-current={current?.id === row.id ? "step" : undefined}
+              aria-label={"Question " + numbers.get(row.id) + ", " + outcomeLabels[row.outcome]}
+              onClick={() => setSelected(row.id)}>
+              {numbers.get(row.id)} <span aria-hidden="true">{outcomeSymbols[row.outcome]}</span>
+            </button>)}</div>
+            <details className="report-filters" open={subject || chapter || status ? true : undefined}>
+              <summary>Filter questions</summary>
+              <div className="filters">
               <label>Subject<select value={subject} onChange={event => filter(event.target.value as Subject | "", "", status)}>
                 <option value="">All subjects</option>{subjects.map(name => <option key={name}>{name}</option>)}
               </select></label>
@@ -221,21 +233,11 @@ function AssessmentReport({ attempt, result }: { attempt: Attempt; result: Resul
                 <option value="">All chapters</option>{chapters.filter(c => (!subject || subject === c.subject) &&
                   rows.some(row => chapterOf(row.id) === c.id)).map(c => <option value={c.id} key={c.id}>{c.name}</option>)}
               </select></label>
-            </div>
-            <div className="report-question-grid">{review.map(row => <button key={row.id}
-              className={"study-outcome " + row.outcome} aria-current={current?.id === row.id ? "step" : undefined}
-              aria-label={"Question " + numbers.get(row.id) + ", " + outcomeLabels[row.outcome]}
-              onClick={() => {
-                setSelected(row.id);
-                setPaletteOpen(false);
-                requestAnimationFrame(() => questionHeading.current?.focus());
-              }}>
-              {numbers.get(row.id)} <span aria-hidden="true">{outcomeSymbols[row.outcome]}</span>
-            </button>)}</div>
-            <OutcomeLegend />
+              </div>
+            </details>
           </aside>
           {current ? <div className="study-question">
-            <div className="row between wrap"><h3 tabIndex={-1} ref={questionHeading}>Question {numbers.get(current.id)}</h3>
+            <div className="row between wrap"><h3 tabIndex={-1}>Question {numbers.get(current.id)}</h3>
               <div className="row">
                 <span className={"study-outcome " + current.outcome}>{outcomeLabels[current.outcome]}</span>
                 <button className="icon-button" aria-label="Bookmark question" aria-pressed={profile.bookmarks.includes(current.id)}
@@ -247,9 +249,9 @@ function AssessmentReport({ attempt, result }: { attempt: Attempt; result: Resul
               <button className="button secondary" disabled={!previous} onClick={() => previous && setSelected(previous)}>Previous</button>
               <button className="button secondary" disabled={!next} onClick={() => next && setSelected(next)}>Next</button>
             </nav>
-          </div> : <Empty>No questions match your filters.</Empty>}
+          </div> : <Empty>No questions match your filters. <button className="text-button" onClick={() => filter("")}>Clear filters</button></Empty>}
         </div>
-      </section>
+      </section>}
     </div>
   );
 }
@@ -265,11 +267,24 @@ function ReportQuestion({ owner, attempt, row, chapterNames }: {
   owner: string; attempt: Attempt; row: Result["rows"][number]; chapterNames: Map<string, string>;
 }) {
   const query = useQuery(reportQuestion(owner, attempt.id, row.id));
+  const prompt = useQuestion(row.id, query.isError && !query.data);
   const q = query.data;
   const submitted = attempt.responses[row.id]?.value;
-  if (!q) return query.isError
-    ? <p role="alert">Could not load this question. <button className="text-button" onClick={() => void query.refetch()}>Retry</button></p>
-    : <QuestionSkeleton />;
+  if (!q && query.isError) return <>
+    <p role="status" className="notice">Solution unavailable. {query.error?.message}</p>
+    {prompt.data && <>
+      <QuestionContent question={prompt.data} />
+      <QuestionOptions question={prompt.data} value={submitted} />
+      <p><strong>Your answer</strong> · {answerLabel(prompt.data, submitted)}</p>
+    </>}
+    {prompt.isPending && <QuestionSkeleton />}
+    {prompt.isError && <p>Could not load the question text.</p>}
+    <button className="text-button" onClick={() => {
+      void query.refetch();
+      if (prompt.isError) void prompt.refetch();
+    }}>Retry solution</button>
+  </>;
+  if (!q) return <QuestionSkeleton />;
   const ungraded = row.outcome === "pending" || row.outcome === "dropped";
   const accepted = row.acceptedAnswersUsed ?? q.acceptedAnswers ?? (q.answer ? [q.answer] : []);
   return <>

@@ -73,12 +73,14 @@ try {
     await button("Confirm submission").click();
     await heading("Question review").waitFor();
     assert.ok(await page.getByText("8 / 36", { exact: true }).isVisible());
-    const overall = page.getByRole("article", { name: "Overall performance" });
-    assert.equal(await overall.locator(".report-doughnut-total strong").textContent(), "9");
+    const overall = page.getByRole("region", { name: "Performance overview" });
     const reviewPanel = page.getByRole("region", { name: "Question review" });
-    if (width === 1440) await overall.locator(".recharts-sector").first().click();
-    else await overall.getByRole("button", { name: /^correct /i }).click();
-    if (width <= 900) await page.getByRole("button", { name: /^Question palette/ }).click();
+    const reviewPalette = reviewPanel.getByRole("complementary", { name: "Question palette" });
+    assert.equal(await reviewPalette.getByRole("button").count(), 9);
+    await reviewPalette.getByRole("button", { name: /^Question 9,/ }).click();
+    await reviewPanel.getByRole("heading", { name: "Question 9", exact: true }).waitFor();
+    await reviewPanel.locator(".question-content").waitFor();
+    await overall.getByRole("button", { name: /^correct /i }).click();
     assert.equal(await reviewPanel.getByLabel("Outcome").inputValue(), "correct");
     assert.equal(await reviewPanel.locator(".study-question").count(), 1);
     await reviewPanel.getByLabel("Outcome").selectOption("");
@@ -90,18 +92,17 @@ try {
     const elapsed = performance.now() - started;
     await reviewPanel.getByRole("button", { name: "Previous", exact: true }).click();
     await firstQuestion.filter({ hasText: "Question 1" }).waitFor();
-    await page.getByText("Chapter-wise analysis", { exact: true }).click();
-    const chapterAnalysis = page.locator("details").filter({ has: page.getByText("Chapter-wise analysis", { exact: true }) }).first();
     for (const subject of ["Physics", "Chemistry", "Mathematics"]) {
+      await button("Performance breakdown").click();
+      await page.getByText("Chapter-wise analysis", { exact: true }).click();
+      const chapterAnalysis = page.locator("details").filter({ has: page.getByText("Chapter-wise analysis", { exact: true }) }).first();
       await chapterAnalysis.locator("summary").filter({ hasText: new RegExp("^" + subject) }).click();
       await chapterAnalysis.locator("details[open] .study-list").waitFor();
       await chapterAnalysis.locator("details[open] .study-list button").first().click();
-      if (width <= 900 && !(await reviewPanel.getByLabel("Chapter").isVisible()))
-        await reviewPanel.getByRole("button", { name: /^Question palette/ }).click();
       assert.equal(await reviewPanel.getByLabel("Subject").inputValue(), subject);
       assert.notEqual(await reviewPanel.getByLabel("Chapter").inputValue(), "");
     }
-    await page.getByText("Chapter-wise analysis", { exact: true }).click();
+    await reviewPanel.getByLabel("Subject").selectOption("");
     await page.locator(".study-report-header").scrollIntoViewIfNeeded();
     if (process.env.RANKBIT_SCREENSHOTS)
       await page.screenshot({ path: process.env.RANKBIT_SCREENSHOTS + "/report-" + width + ".png", fullPage: true });
@@ -168,7 +169,7 @@ try {
       await heading("Question 1").waitFor();
       await page.getByRole("radio").nth(0).check();
       await button("Check answer").click();
-      assert.ok(await page.getByText("Incorrect", { exact: true }).isVisible());
+      await page.getByText("Incorrect", { exact: true }).waitFor();
       await button("Submit test").click();
       await button("Confirm submission").click();
       await heading("Question review").waitFor();
