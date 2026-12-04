@@ -1,10 +1,66 @@
 .assessment-report {
+  width: 100%;
   max-width: 1120px;
   margin-inline: auto;
   gap: 16px;
   --study-correct: #5f9877;
   --study-incorrect: #bb7778;
   --study-unattempted: #bd984e;
+}
+
+.report-placeholder {
+  display: block;
+  height: 13px;
+  border-radius: 5px;
+  background: var(--side);
+}
+
+.report-placeholder-caption { width: min(94px, 70%); }
+.report-placeholder-short { width: 68%; }
+.report-placeholder-title { width: min(470px, 95%); height: 30px; }
+.report-placeholder-action { width: 104px; height: 38px; }
+.report-placeholder-metric { width: 52%; height: 30px; margin-top: 9px; }
+.report-placeholder-track { height: 7px; margin-bottom: 13px; }
+.report-placeholder-tabs { width: 220px; margin: 11px 0; }
+.report-placeholder-cell { height: 34px; }
+
+.report-skeleton-header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding-block: 3px;
+}
+
+.report-skeleton-header > div,
+.report-question-skeleton > div {
+  display: grid;
+  gap: 9px;
+}
+
+.report-skeleton-sidebar {
+  gap: 16px;
+  padding-top: 20px;
+}
+
+.report-skeleton-sidebar .report-placeholder,
+.report-skeleton .report-review-palette .report-placeholder {
+  background: var(--line);
+}
+
+.report-question-skeleton {
+  min-width: 0;
+  padding: 8px 0;
+}
+
+.report-placeholder-answers {
+  display: grid;
+  gap: 7px;
+  margin-top: 5px;
+}
+
+.report-placeholder-answers .report-placeholder {
+  height: 34px;
 }
 
 .assessment-report .study-report-header {
@@ -207,6 +263,7 @@
     padding-bottom: 7px;
   }
   .assessment-report .report-review-palette { position: static; }
+  .report-skeleton-header { grid-template-columns: minmax(0, 1fr); }
   .report-summary-metrics {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 10px;

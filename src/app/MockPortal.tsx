@@ -13,6 +13,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { restoreProfile, retrySaves, submitExpired, usePortal, useProfile } from "../stores/portal";
 import { apiNow, usingApi } from "../services/api";
 import { useCatalogue } from "../hooks/data";
+import { PortalLoading, ReportSkeleton } from "../features/reports/ReportLoading";
 
 const Shell = lazy(() => import("../components/layout/Shell"));
 const Auth = lazy(() => usingApi
@@ -44,11 +45,7 @@ function Protected() {
   const catalogue = useCatalogue(!!active && !pending);
   if (pending) return <Navigate to="/onboarding" replace />;
   if (active && catalogue.isPending)
-    return (
-      <p className="loading" role="status">
-        Loading paper catalogue…
-      </p>
-    );
+    return <PortalLoading label="Loading paper catalogue…" pathname={loc.pathname} />;
   if (active && catalogue.isError)
     return (
       <main className="loading">
@@ -74,9 +71,7 @@ const router = createBrowserRouter(
       element={
         <Suspense
           fallback={
-            <p className="loading" role="status">
-              Loading workspace…
-            </p>
+            <PortalLoading label="Loading workspace…" />
           }
         >
           <Outlet />
@@ -96,7 +91,7 @@ const router = createBrowserRouter(
           <Route path="/practice" element={<Practice key="practice" />} />
           <Route path="/custom" element={<Practice key="custom" custom />} />
           <Route path="/history" element={<History />} />
-          <Route path="/reports/:id" element={<Report />} />
+          <Route path="/reports/:id" element={<Suspense fallback={<ReportSkeleton />}><Report /></Suspense>} />
           <Route
             path="/bookmarks"
             element={<Revision key="bookmarks" kind="bookmarks" />}
@@ -173,7 +168,7 @@ function App() {
         }}>Retry connection</button>}
         {" "}<button className="text-button" onClick={()=>usePortal.setState({issue:undefined})}>Dismiss</button>
       </div>}
-      {restoring ? <p className="loading" role="status">Connecting to Rankbit…</p> : <RouterProvider router={router} />}
+      {restoring ? <PortalLoading label="Connecting to Rankbit…" /> : <RouterProvider router={router} />}
     </>
   );
 }
@@ -181,7 +176,7 @@ export default function MockPortal() {
   return (
     <QueryClientProvider client={client}>
       {usingApi ? (
-        <Suspense fallback={<p className="loading" role="status">Connecting to Rankbit…</p>}>
+        <Suspense fallback={<PortalLoading label="Connecting to Rankbit…" />}>
           <ClerkSession><App /></ClerkSession>
         </Suspense>
       ) : <App />}

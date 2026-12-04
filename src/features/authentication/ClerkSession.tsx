@@ -2,6 +2,7 @@ import { ClerkProvider, useClerk, useSession } from "@clerk/react";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { setApiSession } from "../../services/api";
 import { resetClerkProfile, restoreProfile } from "../../stores/portal";
+import { PortalLoading } from "../reports/ReportLoading";
 
 const publishableKey = import.meta.env.VITE_CLERK_PUBLISHABLE_KEY;
 
@@ -40,7 +41,7 @@ function SessionBridge({ children }: { children: ReactNode }) {
     return () => setApiSession(undefined);
   }, [isLoaded, id]);
   if (!isLoaded || ready !== id)
-    return <p className="loading" role="status">Connecting to Rankbit…</p>;
+    return <PortalLoading label="Connecting to Rankbit…" />;
   return children;
 }
 

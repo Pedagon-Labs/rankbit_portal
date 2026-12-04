@@ -13,7 +13,7 @@ import {
   Explanation,
 } from "../../components/assessment/QuestionContent";
 import { QuestionOptions } from "../../components/assessment/QuestionOptions";
-import { QuestionSkeleton } from "../../components/assessment/QuestionSkeleton";
+import { ReportQuestionSkeleton } from "./ReportLoading";
 import { usePortal, useProfile } from "../../stores/portal";
 import { chapterOf, subjectOf, useQuestion, useChapters, usePapers } from "../../hooks/data";
 import { subjects, type Attempt, type Result, type Subject } from "../../types";
@@ -21,8 +21,6 @@ import { groupPerformance, summarize } from "../assessment/engine";
 import { canStudy } from "../subscriptions/access";
 import { loadReview } from "../../services/catalogue";
 import { outcomeLabels, outcomes, outcomeSymbols, ScoreSummary } from "./ScoreSummary";
-import "./report.css";
-import "../../styles/study.css";
 type Group = ReturnType<typeof groupPerformance>[number];
 export function PerformanceTable({
   groups,
@@ -270,21 +268,22 @@ function ReportQuestion({ owner, attempt, row, chapterNames }: {
   const prompt = useQuestion(row.id, query.isError && !query.data);
   const q = query.data;
   const submitted = attempt.responses[row.id]?.value;
-  if (!q && query.isError) return <>
-    <p role="status" className="notice">Solution unavailable. {query.error?.message}</p>
-    {prompt.data && <>
-      <QuestionContent question={prompt.data} />
-      <QuestionOptions question={prompt.data} value={submitted} />
-      <p><strong>Your answer</strong> · {answerLabel(prompt.data, submitted)}</p>
-    </>}
-    {prompt.isPending && <QuestionSkeleton />}
-    {prompt.isError && <p>Could not load the question text.</p>}
-    <button className="text-button" onClick={() => {
-      void query.refetch();
-      if (prompt.isError) void prompt.refetch();
-    }}>Retry solution</button>
-  </>;
-  if (!q) return <QuestionSkeleton />;
+  if (!q) {
+    if (!query.isError || prompt.isPending) return <ReportQuestionSkeleton />;
+    return <>
+      <p role="status" className="notice">Solution unavailable. {query.error?.message}</p>
+      {prompt.data && <>
+        <QuestionContent question={prompt.data} />
+        <QuestionOptions question={prompt.data} value={submitted} />
+        <p><strong>Your answer</strong> · {answerLabel(prompt.data, submitted)}</p>
+      </>}
+      {prompt.isError && <p>Could not load the question text.</p>}
+      <button className="text-button" onClick={() => {
+        void query.refetch();
+        if (prompt.isError) void prompt.refetch();
+      }}>Retry solution</button>
+    </>;
+  }
   const ungraded = row.outcome === "pending" || row.outcome === "dropped";
   const accepted = row.acceptedAnswersUsed ?? q.acceptedAnswers ?? (q.answer ? [q.answer] : []);
   return <>

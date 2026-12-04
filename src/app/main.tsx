@@ -2,6 +2,7 @@ import React, { lazy, Suspense } from "react";
 import { createRoot } from "react-dom/client";
 import "@fontsource-variable/instrument-sans";
 import "../styles/app.css";
+import { PortalLoading } from "../features/reports/ReportLoading";
 
 class Boundary extends React.Component<
   { children: React.ReactNode },
@@ -32,9 +33,7 @@ createRoot(document.getElementById("root")!).render(
   <Boundary>
     <Suspense
       fallback={
-        <p className="loading" role="status">
-          Loading workspace…
-        </p>
+        <PortalLoading label="Loading workspace…" />
       }
     >
       {MockPortal ? (
