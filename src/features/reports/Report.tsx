@@ -16,7 +16,6 @@ import {
   Explanation,
 } from "../../components/assessment/QuestionContent";
 import { ReviewContent } from "../../components/assessment/ReviewContent";
-import { questionById } from "../../services/catalogue";
 import { usePortal, useProfile } from "../../stores/portal";
 import { chapterOf, subjectOf, useChapters } from "../../hooks/data";
 import { subjects } from "../../types";
@@ -94,9 +93,6 @@ export default function Report() {
   const { rows, marks, maximum } = attempt.result;
   const stats = summarize(rows);
   const bonusMarks = rows.filter(row => row.outcome === "dropped").reduce((sum,row) => sum + row.marks, 0);
-  const isSourceKey = (row: typeof rows[number]) => row.outcome !== "pending" &&
-    (row.answerVerification ?? questionById.get(row.id)?.answerVerification) === "source";
-  const sourceKeys = rows.filter(isSourceKey).length;
 
   const getChapter = (id: string) => chapters.find((c) => c.id === id)?.name;
   const subjectGroups = groupPerformance(rows, subjectOf);
@@ -145,7 +141,6 @@ export default function Report() {
           </button>
         }
       />
-      {sourceKeys > 0 && <p className="notice">Source keys awaiting official verification: {sourceKeys}. These questions are included in the scoring maximum.</p>}
       {stats.pending > 0 && <p className="notice">Excluded pending questions: {stats.pending}. They do not affect marks, the maximum, or accuracy.</p>}
       <div className="grid stats report-stats">
         {[
@@ -280,7 +275,6 @@ export default function Report() {
                     <span className={"tag " + r.outcome}>
                       {r.outcome === "dropped" ? "Dropped · +" + r.marks : r.outcome === "pending" ? "Ungraded" : r.outcome}
                     </span>
-                    {isSourceKey(r) && <span className="tag">Source key</span>}
                     <button
                       className={
                         "icon-button " +
