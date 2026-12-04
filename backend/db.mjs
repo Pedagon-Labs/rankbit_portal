@@ -22,10 +22,8 @@ const schema = {
     _id: string,
     email: string,
     name: string,
-    password: object,
     created: date,
   },
-  sessions: { _id: string, userId: string, expires: date },
   questions: {
     _id: string,
     paperId: string,
@@ -73,9 +71,10 @@ export async function ensureIndexes(db) {
   }
   await Promise.all([
     db.collection("users").createIndex({ email: 1 }, { unique: true }),
-    db
-      .collection("sessions")
-      .createIndex({ expires: 1 }, { expireAfterSeconds: 0 }),
+    db.collection("users").createIndex(
+      { clerkUserId: 1 },
+      { unique: true, partialFilterExpression: { clerkUserId: { $type: "string" } } },
+    ),
     db.collection("attempts").createIndex({ owner: 1, "attempt.started": -1 }),
     db
       .collection("attempts")

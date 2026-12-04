@@ -11,6 +11,7 @@ import {
 } from "../backend/payments.mjs";
 import { createApp } from "../backend/app.mjs";
 import { ensureIndexes } from "../backend/db.mjs";
+import { clerkFixture } from "./clerk-fixture.mjs";
 
 const link = "order_demo123";
 const hmac = (secret, text) =>
@@ -162,6 +163,7 @@ test(
         id,
       );
     };
+    const clerk = clerkFixture();
     const app = createApp({
       db,
       assets: { find: async () => undefined },
@@ -169,6 +171,7 @@ test(
       secureCookies: false,
       razorpay: settings,
       paymentGateway: gateway,
+      authentication: clerk.authentication,
     });
     const server = app.listen(0, "127.0.0.1");
     try {
@@ -178,14 +181,14 @@ test(
         path,
         method = "GET",
         body,
-        cookie = "",
+        token = "",
         headers = {},
         raw = false,
       ) {
         const r = await fetch(url + "/api" + path, {
           method,
           headers: {
-            ...(cookie ? { Cookie: cookie } : {}),
+            ...(token ? { Authorization: "Bearer " + token } : {}),
             ...(body === undefined
               ? {}
               : { "Content-Type": "application/json" }),
@@ -198,29 +201,25 @@ test(
         return {
           status: r.status,
           body: r.status === 204 ? null : await r.json(),
-          cookie: r.headers.get("set-cookie")?.split(";")[0],
         };
       }
-      const signup = (email) =>
-        request("/auth/register", "POST", {
-          email,
-          name: "QA",
-          password: "fixture-strong-password",
-          consent: true,
-        });
+      const signup = async (email) => {
+        const token = clerk.identity(email);
+        assert.equal((await request("/profile", "GET", undefined, token)).status, 200);
+        return token;
+      };
       const main = await signup("qa@example.test"),
         second = await signup("second@example.test"),
         outsider = await signup("outsider@example.test");
-      assert.equal(main.status, 201);
-      const call = (path, method, body, cookie = main.cookie) =>
-        request(path, method, body, cookie);
+      const call = (path, method, body, token = main) =>
+        request(path, method, body, token);
       assert.equal(
         (
           await call(
             "/payments/orders",
             "POST",
             { plan: "seasonal" },
-            outsider.cookie,
+            outsider,
           )
         ).status,
         403,
@@ -264,7 +263,7 @@ test(
           "/payments/orders",
           "POST",
           { plan: "seasonal", code: "LIMITED" },
-          second.cookie,
+          second,
         ),
       ]);
       assert.deepEqual(competing.map((r) => r.status).sort(), [201, 409]);
@@ -282,7 +281,7 @@ test(
         orderId,
       );
       assert.equal(
-        (await call(p, "GET", undefined, second.cookie)).status,
+        (await call(p, "GET", undefined, second)).status,
         404,
       );
       assert.equal((await call(p)).body.status, "pending");

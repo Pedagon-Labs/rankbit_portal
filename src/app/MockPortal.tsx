@@ -15,7 +15,10 @@ import { apiNow, usingApi } from "../services/api";
 import { useCatalogue } from "../hooks/data";
 
 const Shell = lazy(() => import("../components/layout/Shell"));
-const Auth = lazy(() => import("../features/authentication/Auth"));
+const Auth = lazy(() => usingApi
+  ? import("../features/authentication/ClerkAuth")
+  : import("../features/authentication/Auth"));
+const ClerkSession = lazy(() => import("../features/authentication/ClerkSession"));
 const Overview = lazy(() => import("../features/dashboard/Overview"));
 const Papers = lazy(() => import("../features/papers/Papers"));
 const Practice = lazy(() => import("../features/practice/Practice"));
@@ -77,9 +80,10 @@ const router = createBrowserRouter(
         </Suspense>
       }
     >
-      <Route path="/login" element={<Auth key="login" />} />
-      <Route path="/signup" element={<Auth key="signup" />} />
-      <Route path="/forgot-password" element={<Auth key="forgot" />} />
+      <Route path="/login/*" element={<Auth key="login" />} />
+      <Route path="/signup/*" element={<Auth key="signup" />} />
+      <Route path="/forgot-password/*" element={<Auth key="forgot" />} />
+      {usingApi && <Route path="/link-account" element={<Auth key="link" />} />}
       <Route element={<Protected />}>
         <Route path="/assessment/:id" element={<Exam />} />
         <Route element={<Shell />}>
@@ -125,7 +129,6 @@ function App() {
   const restoring = usePortal((s) => s.restoring);
   const issue = usePortal((s) => s.issue);
   useEffect(() => {
-    void restoreProfile().catch(() => undefined);
     const reconnect = () => {
       if (usingApi && !usePortal.getState().active)
         void restoreProfile().catch(() => undefined);
@@ -173,7 +176,11 @@ function App() {
 export default function MockPortal() {
   return (
     <QueryClientProvider client={client}>
-      <App />
+      {usingApi ? (
+        <Suspense fallback={<p className="loading" role="status">Connecting to Rankbit…</p>}>
+          <ClerkSession><App /></ClerkSession>
+        </Suspense>
+      ) : <App />}
     </QueryClientProvider>
   );
 }

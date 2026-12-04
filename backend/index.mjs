@@ -7,6 +7,12 @@ import { connect, ensureIndexes } from "./db.mjs";
 
 const env = process.env;
 const production = env.NODE_ENV === "production";
+if (!production && !env.CLERK_PUBLISHABLE_KEY)
+  env.CLERK_PUBLISHABLE_KEY = env.VITE_CLERK_PUBLISHABLE_KEY;
+const keyMode = production ? "live" : "test";
+if (!env.CLERK_PUBLISHABLE_KEY?.startsWith("pk_" + keyMode + "_") ||
+    !env.CLERK_SECRET_KEY?.startsWith("sk_" + keyMode + "_"))
+  throw new Error("Set the matching Clerk publishable and secret keys for this environment.");
 const allowedOrigins = (env.FRONTEND_ORIGINS ?? "")
   .split(",")
   .map((x) => x.trim())

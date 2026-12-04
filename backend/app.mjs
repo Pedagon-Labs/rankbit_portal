@@ -4,24 +4,10 @@ import helmet from "helmet";
 import { rateLimit } from "express-rate-limit";
 import { z } from "zod";
 import { attemptService, HttpError, promptProjection, publicQuestion } from "./attempts.mjs";
-import {
-  authenticatedUser,
-  createSession,
-  matchesPassword,
-  newAccount,
-  passwordRecord,
-  publicUser,
-  removeSession,
-} from "./auth.mjs";
+import { accountService, clerkAuthentication, publicUser } from "./auth.mjs";
 const day = 86400000;
 const identifier = z.string().min(1).max(140);
-const email = z.email().max(254).trim().toLowerCase();
-const loginSchema = z.object({ email, password: z.string().min(1).max(128) });
-const registerSchema = loginSchema.extend({
-  name: z.string().trim().min(1).max(80),
-  password: z.string().min(10).max(128),
-  consent: z.literal(true),
-});
+const linkSchema = z.strictObject({ password: z.string().min(1).max(128) });
 const startSchema = z.object({
   source: z.enum(["paper", "chapter", "custom"]),
   sourceId: identifier.optional(),
@@ -78,9 +64,11 @@ export function createApp({
   trustProxy = false,
   razorpay = paymentSettings({}),
   paymentGateway,
+  authentication = clerkAuthentication(allowedOrigins),
 }) {
   const app = express();
   const users = db.collection("users");
+  const accounts = accountService(db, authentication);
   const attempts = attemptService(db);
   const payments = paymentService(db, razorpay, paymentGateway);
   const origins = new Set(allowedOrigins);
@@ -113,9 +101,9 @@ export function createApp({
       res.vary("Origin");
       res.set({
         "Access-Control-Allow-Origin": origin,
-        "Access-Control-Allow-Credentials": "true",
-        "Access-Control-Allow-Headers": "Content-Type",
+        "Access-Control-Allow-Headers": "Authorization, Content-Type",
         "Access-Control-Allow-Methods": "GET, POST, PATCH, OPTIONS",
+        "Access-Control-Max-Age": "600",
         "Access-Control-Expose-Headers": "X-Rankbit-Time",
       });
     }
@@ -156,35 +144,23 @@ export function createApp({
     next();
   });
   app.use("/api", limit(600, 60_000));
-  const authLimit = limit(15, 15 * 60_000);
-  app.post("/api/auth/register", authLimit, async (req, res) => {
-    const input = check(registerSchema, req.body);
-    const account = newAccount(input, await passwordRecord(input.password));
-    try {
-      await users.insertOne(account);
-    } catch (error) {
-      if (error.code === 11000)
-        throw new HttpError(409, "An account already uses this email.");
-      throw error;
-    }
-    await createSession(db, req, res, account._id, secureCookies);
-    res.status(201).json(publicUser(account));
+  app.all(["/api/auth/register", "/api/auth/login", "/api/auth/logout"], () => {
+    throw new HttpError(410, "Sign in with Clerk.");
   });
-  app.post("/api/auth/login", authLimit, async (req, res) => {
-    const input = check(loginSchema, req.body);
-    const account = await users.findOne({ email: input.email });
-    if (!(await matchesPassword(input.password, account?.password)))
-      throw new HttpError(401, "Email or password is incorrect.");
-    await createSession(db, req, res, account._id, secureCookies);
-    res.json(publicUser(account));
-  });
-  app.post("/api/auth/logout", async (req, res) => {
-    await removeSession(db, req, res, secureCookies);
+  app.use("/api", authentication.authenticate);
+  app.post("/api/auth/link", limit(8, 15 * 60_000), async (req, res) => {
+    const id = authentication.userId(req);
+    if (!id) throw new HttpError(401, "Sign in to continue.");
+    await accounts.link(id, check(linkSchema, req.body).password);
     res.json({ ok: true });
   });
   app.use("/api", async (req, _res, next) => {
-    req.user = await authenticatedUser(db, req);
-    if (!req.user) throw new HttpError(401, "Sign in to continue.");
+    const id = authentication.userId(req);
+    if (!id) throw new HttpError(401, "Sign in to continue.");
+    req.user = await accounts.mapped(id);
+    if (!req.user && req.method === "GET" && req.path === "/profile")
+      req.user = await accounts.provision(id);
+    if (!req.user) throw new HttpError(403, "Set up your Rankbit account first.");
     next();
   });
 
@@ -359,6 +335,7 @@ export function createApp({
           : 500;
     if (status === 500) console.error(error.name, error.code ?? "");
     res.status(status).json({
+      ...(error instanceof HttpError && error.code ? { code: error.code } : {}),
       error:
         status === 500
           ? "Server error. Try again."

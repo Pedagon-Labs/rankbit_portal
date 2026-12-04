@@ -5,6 +5,7 @@ import { Head } from "../../components/ui";
 import { api, usingApi } from "../../services/api";
 import { saveProfile, usePortal, useProfile } from "../../stores/portal";
 import Checkout from "../subscriptions/Checkout";
+import { ManageClerkAccount } from "../authentication/ClerkSession";
 import { access, accessLabel, useNow } from "../subscriptions/access";
 export default function Account({
   page,
@@ -105,6 +106,7 @@ function Settings() {
           <p>
             <Link to="/support">Support and feedback</Link>
           </p>
+          {usingApi && <ManageClerkAccount />}
           <button className="button secondary" onClick={logout}>
             Log out
           </button>

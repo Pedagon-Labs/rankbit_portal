@@ -1,9 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { randomUUID, scryptSync } from "node:crypto";
 import { MongoClient } from "mongodb";
 import { createApp } from "../backend/app.mjs";
 import { ensureIndexes } from "../backend/db.mjs";
+import { clerkFixture } from "./clerk-fixture.mjs";
 const mongo = process.env.RANKBIT_TEST_MONGODB_URI;
 test(
   "Mongo API handles sessions, recovery, access, deadlines, key isolation and concurrent submission",
@@ -15,6 +16,7 @@ test(
     const client = await MongoClient.connect(mongo);
     const db = client.db("rankbit_test_" + randomUUID().replaceAll("-", ""));
     const origin = "http://127.0.0.1:5173";
+    const clerk = clerkFixture();
     const server = createApp({
       db,
       assets: {
@@ -22,6 +24,7 @@ test(
       },
       allowedOrigins: [origin],
       secureCookies: false,
+      authentication: clerk.authentication,
     }).listen(0, "127.0.0.1");
     try {
       await ensureIndexes(db);
@@ -90,12 +93,12 @@ test(
       const address = server.address();
       assert.ok(address && typeof address !== "string");
       const url = "http://127.0.0.1:" + address.port;
-      let cookie = "";
+      let token = "";
       async function request(
         path,
         method = "GET",
         body,
-        override = cookie,
+        override = token,
         requestOrigin = origin,
       ) {
         const res = await fetch(url + path, {
@@ -103,7 +106,7 @@ test(
           method,
           headers: {
             Origin: requestOrigin,
-            Cookie: override,
+            ...(override ? { Authorization: "Bearer " + override } : { Cookie: "rankbit_session=" + "a".repeat(64) }),
             ...(body === undefined
               ? {}
               : {
@@ -115,53 +118,46 @@ test(
         return {
           status: res.status,
           body: await res.json(),
-          cookie: res.headers.get("set-cookie") ?? "",
           cacheControl: res.headers.get("cache-control"),
         };
       }
       const email = "one@example.test",
         password = "correct horse battery staple";
       assert.equal((await request("/api/profile")).status, 401);
-      assert.equal(
-        (
-          await request(
-            "/api/auth/register",
-            "POST",
-            {
-              name: "One",
-              email,
-              password,
-              consent: true,
-            },
-            "",
-            "https://bad.example",
-          )
-        ).status,
-        403,
-      );
-      const registration = await request("/api/auth/register", "POST", {
-        name: "One",
-        email,
-        password,
-        consent: true,
+      token = clerk.identity(email);
+      assert.equal((await request("/api/profile", "GET", undefined, token, "https://bad.example")).status, 403);
+      for (const route of ["register", "login", "logout"])
+        assert.equal((await request("/api/auth/" + route, "POST", { email, password })).status, 410);
+      const users = db.collection("users");
+      const legacyId = randomUUID();
+      const salt = "a".repeat(64);
+      await users.insertOne({
+        _id: legacyId, email, name: "Existing student", created: new Date(), bookmarks: ["bonus"],
+        password: { salt, hash: scryptSync(password, salt, 64, { N: 65536, r: 8, p: 1, maxmem: 80 * 1024 * 1024 }).toString("hex") },
       });
-      assert.equal(registration.status, 201);
-      assert.match(registration.cookie, /HttpOnly/i);
-      cookie = registration.cookie.split(";")[0];
-      assert.equal(
-        (
-          await request(
-            "/api/auth/login",
-            "POST",
-            {
-              email,
-              password: "wrong",
-            },
-            "",
-          )
-        ).status,
-        401,
-      );
+      const legacyAttempt = randomUUID();
+      await db.collection("attempts").insertOne({
+        _id: legacyAttempt, owner: legacyId, version: 0,
+        attempt: {
+          id: legacyAttempt, started: Date.now() - 1000, index: 0,
+          config: { mode: "practice", ids: ["normal"], marking },
+          responses: { normal: { visited: true, value: "3", ms: 1000 } },
+        },
+      });
+      const unverified = clerk.identity(email, { verified: false });
+      assert.equal((await request("/api/profile", "GET", undefined, unverified)).status, 403);
+      assert.equal((await request("/api/auth/link", "POST", { password }, unverified)).status, 403);
+      assert.equal((await request("/api/profile")).body.code, "LEGACY_ACCOUNT_LINK_REQUIRED");
+      assert.equal((await request("/api/auth/link", "POST", { password: "wrong" })).status, 403);
+      assert.equal((await request("/api/auth/link", "POST", { password })).status, 200);
+      const profile = (await request("/api/profile")).body;
+      assert.equal(profile.user.id, legacyId);
+      assert.deepEqual(profile.bookmarks, ["bonus"]);
+      assert.equal(profile.attempts.find((attempt) => attempt.id === legacyAttempt).responses.normal.value, "3");
+      assert.equal((await users.findOne({ _id: legacyId })).password, undefined);
+      const duplicate = clerk.identity(email.toUpperCase());
+      assert.equal((await request("/api/profile", "GET", undefined, duplicate)).body.code, "ACCOUNT_ALREADY_LINKED");
+      assert.equal((await users.countDocuments({ email })), 1);
       const config = {
         source: "paper",
         sourceId: "paper",
@@ -217,38 +213,21 @@ test(
       assert.equal((await write(2, "3")).status, 200);
       assert.equal((await write(1, "0")).body.responses.normal.value, "3");
       assert.equal((await write(2, "0")).body.responses.normal.value, "3");
-      const logout = await request("/api/auth/logout", "POST");
-      assert.equal(logout.status, 200);
-      assert.equal((await request(path)).status, 401);
-      const renewed = await request(
-        "/api/auth/login",
-        "POST",
-        {
-          email,
-          password,
-        },
-        "",
-      );
-      cookie = renewed.cookie.split(";")[0];
+      assert.equal((await request(path, "GET", undefined, "")).status, 401);
       assert.equal((await request(path)).body.responses.normal.value, "3");
-      const other = await request(
-        "/api/auth/register",
-        "POST",
-        {
-          name: "Two",
-          email: "two@example.test",
-          password,
-          consent: true,
-        },
-        "",
-      );
+      const other = clerk.identity("two@example.test");
+      const concurrent = await Promise.all([
+        request("/api/profile", "GET", undefined, other),
+        request("/api/profile", "GET", undefined, other),
+      ]);
+      assert.equal(concurrent[0].body.user.id, concurrent[1].body.user.id);
       assert.equal(
-        (await request(path, "GET", undefined, other.cookie.split(";")[0]))
+        (await request(path, "GET", undefined, other))
           .status,
         404,
       );
       assert.equal(
-        (await request(batchPath, "GET", undefined, other.cookie.split(";")[0])).status,
+        (await request(batchPath, "GET", undefined, other)).status,
         404,
       );
       assert.equal(
@@ -257,7 +236,7 @@ test(
             "/api/questions/normal/review?attempt=" + id,
             "GET",
             undefined,
-            other.cookie.split(";")[0],
+            other,
           )
         ).status,
         403,
@@ -284,7 +263,7 @@ test(
             saved: true,
           })
         ).body,
-        ["normal"],
+        ["bonus", "normal"],
       );
       const timed = await request("/api/attempts", "POST", config);
       const second = "/api/attempts/" + timed.body.id;

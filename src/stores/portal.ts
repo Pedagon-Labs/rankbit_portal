@@ -7,7 +7,7 @@ import {
   transition,
 } from "../features/assessment/engine";
 import { loadKeys } from "../services/catalogue";
-import { api, ApiError, apiNow, usingApi } from "../services/api";
+import { api, ApiError, apiNow, signOutApiSession, usingApi } from "../services/api";
 import type { Attempt, Configuration, Subscription, User } from "../types";
 
 type Profile = {
@@ -22,6 +22,8 @@ type Portal = {
   theme: "light" | "dark" | "system";
   issue?: string;
   restoring: boolean;
+  clerkSignedIn: boolean;
+  linkRequired: boolean;
   saveStatus: Record<string, "pending" | "failed">;
   setTheme: (theme: Portal["theme"]) => void;
   login: (user: User) => void;
@@ -37,6 +39,8 @@ export const usePortal = create<Portal>()(
       profiles: {},
       theme: "light",
       restoring: usingApi,
+      clerkSignedIn: false,
+      linkRequired: false,
       saveStatus: {},
       setTheme: (theme) => set({ theme }),
       login: (user) =>
@@ -51,11 +55,7 @@ export const usePortal = create<Portal>()(
         })),
       logout: () => {
         if (!usingApi) return set({ active: undefined });
-        void api("/api/auth/logout", "POST")
-          .then(() => {
-            set({ active: undefined, profiles: {}, issue: undefined });
-          })
-          .catch(showIssue);
+        void signOutApiSession().catch(showIssue);
       },
       start: async (config) => {
         try {
@@ -134,30 +134,46 @@ function edit(
 export function useProfile() {
   return usePortal(current);
 }
+export function resetClerkProfile(signedIn: boolean) {
+  usePortal.setState({
+    active: undefined, profiles: {}, clerkSignedIn: signedIn,
+    linkRequired: false, issue: undefined, restoring: signedIn,
+  });
+  if (!signedIn) storeQueue();
+}
 export async function restoreProfile() {
-  if (!usingApi) return;
+  if (!usingApi || !usePortal.getState().clerkSignedIn) return;
   usePortal.setState({ restoring: true, issue: undefined });
+  let obsolete = false;
   try {
     const p = await api<Profile>("/api/profile");
     const attempts = recoverSaves(p);
-    usePortal.setState({ active: p.user.id, profiles: {
+    usePortal.setState({ active: p.user.id, linkRequired: false, profiles: {
       [p.user.id]: { ...p, attempts },
     } });
     storeQueue();
     retrySaves();
   } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError") {
+      obsolete = true;
+      return;
+    }
+    if (error instanceof ApiError && error.code === "LEGACY_ACCOUNT_LINK_REQUIRED") {
+      usePortal.setState({ linkRequired: true });
+      return;
+    }
     if (!(error instanceof ApiError && error.status === 401)) {
       showIssue(error);
       throw error;
     }
     usePortal.setState({ active: undefined, profiles: {} });
     storeQueue();
-    storeQueue();
   } finally {
-    usePortal.setState({ restoring: false });
+    if (!obsolete) usePortal.setState({ restoring: false });
   }
 }
 export function showIssue(error: unknown) {
+  if (error instanceof DOMException && error.name === "AbortError") return;
   if (
     error instanceof ApiError &&
     error.status === 401 &&

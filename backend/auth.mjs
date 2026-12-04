@@ -1,89 +1,98 @@
-import {
-  createHash,
-  randomBytes,
-  randomUUID,
-  scrypt,
-  timingSafeEqual,
-} from "node:crypto";
+import { randomBytes, randomUUID, scrypt, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
+import { clerkClient, clerkMiddleware, getAuth } from "@clerk/express";
+import { HttpError } from "./attempts.mjs";
+
 const derive = promisify(scrypt);
 const options = { N: 65536, r: 8, p: 1, maxmem: 80 * 1024 * 1024 };
-const key = (password, salt) => derive(password, salt, 64, options);
 const offlineSalt = randomBytes(32).toString("hex");
-const durationMs = 7 * 24 * 60 * 60 * 1000;
-const digest = (token) => createHash("sha256").update(token).digest("hex");
-const cookieName = "rankbit_session";
+const linkRequired = () => new HttpError(
+  409, "Link your existing Rankbit account to continue.", "LEGACY_ACCOUNT_LINK_REQUIRED",
+);
 
-export async function passwordRecord(password) {
-  const salt = randomBytes(32).toString("hex");
-  return { salt, hash: (await key(password, salt)).toString("hex") };
-}
-export async function matchesPassword(password, record) {
-  const expected = record ? Buffer.from(record.hash, "hex") : Buffer.alloc(64);
-  const actual = await key(password, record?.salt ?? offlineSalt);
-  return timingSafeEqual(expected, actual) && Boolean(record);
-}
 export const publicUser = ({ _id, email, name, target, practiceTimer }) => ({
-  id: _id,
-  email,
-  name,
-  target,
-  practiceTimer,
+  id: _id, email, name, target, practiceTimer,
 });
-export const newAccount = (input, password) => ({
-  _id: randomUUID(),
-  email: input.email,
-  name: input.name,
-  password,
-  target: "January session",
-  practiceTimer: false,
-  bookmarks: [],
-  created: new Date(),
-});
-function tokenFrom(req) {
-  const entry = req.headers.cookie
-    ?.split(";")
-    .map((value) => value.trim())
-    .find((value) => value.startsWith(cookieName + "="));
-  const token = entry?.slice(cookieName.length + 1);
-  return token && /^[a-f0-9]{64}$/.test(token) ? token : undefined;
+
+export function clerkAuthentication(allowedOrigins) {
+  const authenticate = clerkMiddleware({ authorizedParties: allowedOrigins });
+  return {
+    authenticate(req, res, next) {
+      if (!/^Bearer \S+$/i.test(req.get("authorization") ?? ""))
+        throw new HttpError(401, "Sign in to continue.");
+      return authenticate(req, res, next);
+    },
+    userId(req) {
+      const auth = getAuth(req, { acceptsToken: "session_token" });
+      return auth.isAuthenticated && allowedOrigins.includes(auth.sessionClaims?.azp)
+        ? auth.userId : undefined;
+    },
+    getUser: (id) => clerkClient.users.getUser(id),
+  };
 }
-const cookieOptions = (secure) => ({
-  httpOnly: true,
-  secure,
-  sameSite: "lax",
-  path: "/",
-});
-export async function createSession(db, req, res, userId, secure) {
-  await removeSession(db, req);
-  const token = randomBytes(32).toString("hex");
-  await db
-    .collection("sessions")
-    .insertOne({
-      _id: digest(token),
-      userId,
-      expires: new Date(Date.now() + durationMs),
-    });
-  res.cookie(cookieName, token, {
-    ...cookieOptions(secure),
-    maxAge: durationMs,
-  });
-}
-export async function removeSession(db, req, res, secure) {
-  const token = tokenFrom(req);
-  if (token) await db.collection("sessions").deleteOne({ _id: digest(token) });
-  res?.clearCookie(cookieName, cookieOptions(secure));
-}
-export async function authenticatedUser(db, req) {
-  const token = tokenFrom(req);
-  const session =
-    token &&
-    (await db
-      .collection("sessions")
-      .findOne({ _id: digest(token), expires: { $gt: new Date() } }));
-  return session
-    ? db
-        .collection("users")
-        .findOne({ _id: session.userId }, { projection: { password: 0 } })
-    : null;
+
+export function accountService(db, auth) {
+  const users = db.collection("users");
+  const mapped = (clerkUserId) => users.findOne(
+    { clerkUserId }, { projection: { password: 0 } },
+  );
+
+  async function verifiedIdentity(id) {
+    const clerk = await auth.getUser(id);
+    const primary = clerk.emailAddresses.find((email) => email.id === clerk.primaryEmailAddressId);
+    if (primary?.verification?.status !== "verified")
+      throw new HttpError(403, "Verify your primary email in Clerk to continue.", "EMAIL_UNVERIFIED");
+    return {
+      email: primary.emailAddress.trim().toLowerCase(),
+      name: [clerk.firstName, clerk.lastName].filter(Boolean).join(" ").trim().slice(0, 80) || "Student",
+    };
+  }
+
+  return {
+    mapped,
+    async provision(clerkUserId) {
+      const identity = await verifiedIdentity(clerkUserId);
+      const user = {
+        _id: randomUUID(), clerkUserId, ...identity, target: "January session",
+        practiceTimer: false, bookmarks: [], created: new Date(),
+      };
+      try {
+        await users.insertOne(user);
+        return user;
+      } catch (error) {
+        if (error.code !== 11000) throw error;
+        const existing = await mapped(clerkUserId);
+        if (existing) return existing;
+        const collision = await users.findOne({ email: identity.email }, { projection: { clerkUserId: 1 } });
+        if (collision && !collision.clerkUserId) throw linkRequired();
+        throw new HttpError(409, "This email is already bound to a Rankbit account.", "ACCOUNT_ALREADY_LINKED");
+      }
+    },
+    async link(clerkUserId, password) {
+      if (await mapped(clerkUserId)) return;
+      const { email } = await verifiedIdentity(clerkUserId);
+      const legacy = await users.findOne(
+        { email, clerkUserId: { $exists: false } },
+        { projection: { password: 1 } },
+      );
+      const record = legacy?.password;
+      const validRecord = /^[a-f0-9]{64}$/.test(record?.salt ?? "") &&
+        /^[a-f0-9]{128}$/.test(record?.hash ?? "");
+      const expected = validRecord ? Buffer.from(record.hash, "hex") : Buffer.alloc(64);
+      const actual = await derive(password, validRecord ? record.salt : offlineSalt, 64, options);
+      if (!timingSafeEqual(expected, actual) || !validRecord)
+        throw new HttpError(403, "Could not verify ownership of the legacy Rankbit account.");
+      try {
+        const result = await users.updateOne(
+          { _id: legacy._id, clerkUserId: { $exists: false }, "password.hash": record.hash, "password.salt": record.salt },
+          { $set: { clerkUserId, clerkLinkedAt: new Date() }, $unset: { password: "" } },
+        );
+        if (result.matchedCount || await mapped(clerkUserId)) return;
+      } catch (error) {
+        if (error.code !== 11000) throw error;
+        if (await mapped(clerkUserId)) return;
+      }
+      throw new HttpError(409, "This Rankbit account is already linked.", "ACCOUNT_ALREADY_LINKED");
+    },
+  };
 }
