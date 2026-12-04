@@ -1,0 +1,235 @@
+.rb-auth {
+  --auth-bg: #131314;
+  --auth-surface: #202021;
+  --auth-input: #181819;
+  --auth-border: #454342;
+  --auth-text: #f7f3ea;
+  --auth-muted: #beb9af;
+  --auth-amber: #f3bb50;
+  display: grid;
+  grid-template-columns: minmax(0, 45fr) minmax(0, 55fr);
+  min-height: 100dvh;
+  background: var(--auth-bg);
+  color: var(--auth-text);
+  color-scheme: dark;
+}
+
+.rb-auth .brand {
+  --rankbit-wordmark: #f7f3ea;
+}
+
+.rb-auth-branding {
+  display: grid;
+  align-content: start;
+  justify-items: start;
+  gap: clamp(34px, 7vh, 80px);
+  padding: clamp(32px, 5vw, 72px);
+  border-inline-end: 1px solid #39332a;
+  background-color: #211c17;
+  background-image:
+    linear-gradient(180deg, #15131055 0%, #15131038 55%, transparent 72%),
+    url("/branding/auth-study-desk.webp");
+  background-position: center, center bottom;
+  background-repeat: no-repeat;
+  background-size: cover;
+}
+
+.rb-auth-branding .brand svg {
+  width: 155px;
+  height: auto;
+}
+
+.rb-auth-branding-copy {
+  max-width: 27rem;
+}
+
+.rb-auth-branding-copy h2 {
+  margin: 0;
+  font-size: clamp(2.35rem, 4.25vw, 4.25rem);
+  line-height: 1.02;
+  letter-spacing: -0.048em;
+}
+
+.rb-auth-branding-copy h2 span {
+  display: block;
+  color: var(--auth-amber);
+}
+
+.rb-auth-branding-copy p {
+  max-width: 34ch;
+  margin: 16px 0 22px;
+  color: #e1dcd3;
+  font-size: clamp(0.95rem, 1.35vw, 1.08rem);
+  line-height: 1.55;
+}
+
+.rb-auth-branding-copy ul {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rb-auth-branding-copy li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 0.9rem;
+  font-weight: 550;
+}
+
+.rb-auth-branding-copy li svg {
+  flex: none;
+  color: var(--auth-amber);
+}
+
+.rb-auth-main {
+  display: grid;
+  place-items: center;
+  min-width: 0;
+  padding: 32px 22px;
+}
+
+.rb-auth-form {
+  width: min(100%, 440px);
+  min-width: 0;
+}
+
+.rb-auth-mobile-brand {
+  display: none;
+}
+
+.rb-auth-recovery-help {
+  margin: 0 0 14px;
+  color: var(--auth-muted);
+  font-size: 0.9rem;
+}
+
+.rb-auth .rb-auth-clerk-root,
+.rb-auth .rb-auth-clerk-box {
+  width: 100%;
+  max-width: 100%;
+}
+
+.rb-auth .rb-auth-clerk-box,
+.rb-auth-link-card {
+  overflow: hidden;
+  border: 1px solid var(--auth-border);
+  border-radius: 16px;
+  background: var(--auth-surface);
+  box-shadow: 0 14px 36px #0004;
+}
+
+.rb-auth .rb-auth-clerk-card {
+  padding: clamp(20px, 4vw, 32px);
+  box-shadow: none;
+}
+
+.rb-auth .rb-auth-clerk-footer {
+  border-top: 1px solid var(--auth-border);
+  background: #19191a;
+}
+
+.rb-auth .rb-auth-clerk-title,
+.rb-auth-link-card h1 {
+  color: var(--auth-text);
+  font-size: clamp(1.45rem, 3vw, 1.85rem);
+  line-height: 1.16;
+  letter-spacing: -0.03em;
+}
+
+.rb-auth .rb-auth-clerk-subtitle {
+  color: var(--auth-muted);
+}
+
+.rb-auth .rb-auth-clerk-google {
+  min-height: 44px;
+  border: 1px solid var(--auth-border);
+  background: #252526;
+  color: var(--auth-text);
+}
+
+.rb-auth input.rb-auth-clerk-input,
+.rb-auth-link-card input {
+  min-height: 42px;
+  border: 1px solid var(--auth-border);
+  background: var(--auth-input);
+  color: var(--auth-text);
+  caret-color: var(--auth-text);
+}
+
+.rb-auth input.rb-auth-clerk-input:autofill,
+.rb-auth-link-card input:autofill {
+  box-shadow: 0 0 0 100px var(--auth-input) inset;
+  -webkit-text-fill-color: var(--auth-text);
+}
+
+.rb-auth .rb-auth-clerk-input:focus,
+.rb-auth-link-card input:focus {
+  border-color: var(--auth-amber);
+}
+
+.rb-auth .rb-auth-clerk-submit,
+.rb-auth-link-card .button.primary {
+  min-height: 44px;
+  border: 1px solid transparent;
+  background: var(--auth-amber);
+  color: #18140e;
+  font-weight: 700;
+}
+
+.rb-auth .rb-auth-clerk-submit:hover,
+.rb-auth-link-card .button.primary:hover {
+  background: #ffd075;
+}
+
+.rb-auth .rb-auth-clerk-link {
+  color: var(--auth-amber);
+}
+
+.rb-auth-link-card {
+  display: grid;
+  gap: 14px;
+  padding: clamp(20px, 4vw, 32px);
+}
+
+.rb-auth-link-card h1,
+.rb-auth-link-card p {
+  margin: 0;
+}
+
+.rb-auth-link-card p {
+  color: var(--auth-muted);
+}
+
+.rb-auth-link-card p[role="alert"] {
+  color: #ffa199;
+}
+
+.rb-auth-link-card .button.secondary {
+  border-color: var(--auth-border);
+  background: var(--auth-input);
+  color: var(--auth-text);
+}
+
+@media (max-width: 760px) {
+  .rb-auth {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .rb-auth-branding {
+    display: none;
+    background-image: none;
+  }
+
+  .rb-auth-main {
+    padding: 26px 16px;
+  }
+
+  .rb-auth-mobile-brand {
+    display: grid;
+    justify-items: center;
+    margin-bottom: 22px;
+  }
+}

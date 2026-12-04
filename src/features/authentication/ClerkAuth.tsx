@@ -1,24 +1,70 @@
 import { SignIn, SignUp } from "@clerk/react";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { Navigate, useLocation } from "react-router-dom";
+import { BookOpen, ChartNoAxesCombined, CircleCheck } from "lucide-react";
 import { Brand } from "../../components/ui";
 import { api } from "../../services/api";
 import { restoreProfile, usePortal, useProfile } from "../../stores/portal";
+import "./clerk-auth.css";
+
+const authAppearance = {
+  variables: {
+    colorPrimary: "#f3bb50",
+    colorPrimaryForeground: "#18140e",
+    colorBackground: "#202021",
+    colorForeground: "#f7f3ea",
+    colorMuted: "#282829",
+    colorMutedForeground: "#beb9af",
+    colorInput: "#181819",
+    colorInputForeground: "#f7f3ea",
+    colorBorder: "#454342",
+    colorRing: "#f3bb50",
+    colorDanger: "#ffa199",
+    borderRadius: "0.65rem",
+    fontSize: "0.9375rem",
+  },
+  elements: {
+    rootBox: "rb-auth-clerk-root",
+    cardBox: "rb-auth-clerk-box",
+    card: "rb-auth-clerk-card",
+    footer: "rb-auth-clerk-footer",
+    headerTitle: "rb-auth-clerk-title",
+    headerSubtitle: "rb-auth-clerk-subtitle",
+    socialButtonsBlockButton: "rb-auth-clerk-google",
+    formFieldInput: "rb-auth-clerk-input",
+    otpCodeFieldInput: "rb-auth-clerk-input",
+    formButtonPrimary: "rb-auth-clerk-submit",
+    footerActionLink: "rb-auth-clerk-link",
+  },
+};
+
+const features = [
+  { Icon: BookOpen, label: "Previous-year JEE Main papers" },
+  { Icon: CircleCheck, label: "Chapter-wise practice" },
+  { Icon: ChartNoAxesCombined, label: "Performance insights" },
+];
 
 function Layout({ children }: { children: ReactNode }) {
   return (
-    <main className="auth-layout">
-      <section className="auth-intro">
-        <div className="auth-intro-inner">
-          <Brand />
-          <div className="auth-intro-copy">
-            <p className="eyebrow">JEE MAIN PRACTICE</p>
-            <h2>Prepare for JEE Main.</h2>
-            <p>Practise past papers, review mistakes, and track your progress.</p>
-          </div>
+    <main className="rb-auth">
+      <aside className="rb-auth-branding" aria-label="About Rankbit">
+        <Brand />
+        <div className="rb-auth-branding-copy">
+          <h2>Prepare for <span>JEE Main.</span></h2>
+          <p>Practise past papers, review mistakes, and track your progress in one workspace.</p>
+          <ul>
+            {features.map(({ Icon, label }) => (
+              <li key={label}><Icon aria-hidden="true" size={18} />{label}</li>
+            ))}
+          </ul>
+        </div>
+      </aside>
+      <section className="rb-auth-main" aria-label="Rankbit authentication">
+        <div className="rb-auth-form">
+          <div className="rb-auth-mobile-brand"><Brand /></div>
+          {children}
         </div>
       </section>
-      <section className="auth-main">{children}</section>
     </main>
   );
 }
@@ -61,7 +107,7 @@ export default function ClerkAuth() {
   return (
     <Layout>
       {signedIn ? (
-        <div className="auth-card">
+        <div className="rb-auth-link-card">
           <h1>{linking ? "Link your Rankbit account" : "Connect your Rankbit account"}</h1>
           {linking ? (
             <form className="stack" onSubmit={link}>
@@ -80,13 +126,13 @@ export default function ClerkAuth() {
           <button className="button secondary" onClick={logout}>Sign out of Clerk</button>
         </div>
       ) : signup ? (
-        <SignUp path="/signup" routing="path" fallbackRedirectUrl={from} />
+        <SignUp path="/signup" routing="path" fallbackRedirectUrl={from} appearance={authAppearance} />
       ) : (
         <div>
-          {recovery && <p>Enter your email, then select Forgot password to reset your password.</p>}
+          {recovery && <p className="rb-auth-recovery-help">Enter your email, then select Forgot password to reset your password.</p>}
           {recovery
-            ? <SignIn routing="hash" fallbackRedirectUrl={from} />
-            : <SignIn path="/login" routing="path" fallbackRedirectUrl={from} />}
+            ? <SignIn routing="hash" fallbackRedirectUrl={from} appearance={authAppearance} />
+            : <SignIn path="/login" routing="path" fallbackRedirectUrl={from} appearance={authAppearance} />}
         </div>
       )}
     </Layout>
