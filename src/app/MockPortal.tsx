@@ -10,7 +10,7 @@ import {
   useLocation,
 } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { restoreProfile, retrySaves, submitExpired, usePortal } from "../stores/portal";
+import { restoreProfile, retrySaves, submitExpired, usePortal, useProfile } from "../stores/portal";
 import { apiNow, usingApi } from "../services/api";
 import { useCatalogue } from "../hooks/data";
 
@@ -28,6 +28,7 @@ const Revision = lazy(() => import("../features/revision/Revision"));
 const Analytics = lazy(() => import("../features/analytics/Analytics"));
 const History = lazy(() => import("../features/reports/History"));
 const Account = lazy(() => import("../features/settings/Account"));
+const Onboarding = lazy(() => import("../features/authentication/Onboarding"));
 const client = new QueryClient({
   defaultOptions: { queries: { staleTime: Infinity, retry: false } },
 });
@@ -38,8 +39,10 @@ usePortal.subscribe((state, previous) => {
 });
 function Protected() {
   const active = usePortal((s) => s.active);
+  const pending = useProfile()?.onboardingRequired;
   const loc = useLocation();
-  const catalogue = useCatalogue(!!active);
+  const catalogue = useCatalogue(!!active && !pending);
+  if (pending) return <Navigate to="/onboarding" replace />;
   if (active && catalogue.isPending)
     return (
       <p className="loading" role="status">
@@ -84,6 +87,7 @@ const router = createBrowserRouter(
       <Route path="/signup/*" element={<Auth key="signup" />} />
       <Route path="/forgot-password/*" element={<Auth key="forgot" />} />
       {usingApi && <Route path="/link-account" element={<Auth key="link" />} />}
+      {usingApi && <Route path="/onboarding" element={<Onboarding />} />}
       <Route element={<Protected />}>
         <Route path="/assessment/:id" element={<Exam />} />
         <Route element={<Shell />}>

@@ -54,7 +54,7 @@ export function accountService(db, auth) {
       const identity = await verifiedIdentity(clerkUserId);
       const user = {
         _id: randomUUID(), clerkUserId, ...identity, target: "January session",
-        practiceTimer: false, bookmarks: [], created: new Date(),
+        practiceTimer: false, bookmarks: [], created: new Date(), onboardingRequired: true,
       };
       try {
         await users.insertOne(user);

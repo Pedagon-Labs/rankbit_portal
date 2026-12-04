@@ -18,6 +18,7 @@ export default function Account({
 }
 function Settings() {
   const profile = useProfile()!;
+  const now = useNow();
   const { user } = profile;
   const { theme, setTheme, logout } = usePortal();
   const [name, setName] = useState(user.name);
@@ -99,7 +100,7 @@ function Settings() {
           </label>
           <p>
             <Link to="/subscription">
-              {accessLabel(profile.subscription, Date.now())} · Manage
+              {accessLabel(profile.subscription, now)} · Manage
               subscription
             </Link>
           </p>

@@ -1,4 +1,4 @@
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import {
   Activity,
   BookOpen,
@@ -82,6 +82,7 @@ export function Heatmap({
 export default function Overview() {
   const profile = useProfile()!;
   const now = useNow();
+  const { state } = useLocation();
   const { data: chapters = [] } = useChapters();
   const attempts = profile.attempts;
   const rows = rowsOf(attempts);
@@ -114,6 +115,15 @@ export default function Overview() {
           </span>
         }
       />
+      {state?.trialStarted && profile.subscription?.plan === "trial" &&
+        (profile.subscription.expiry ?? 0) > now && (
+          <div className="trial-line" role="status">
+            <Zap size={16} />
+            <div><strong>Your 24-hour free trial is active.</strong>
+              <p>Explore previous-year papers, chapter-wise practice and custom assessments.</p>
+            </div>
+          </div>
+        )}
       <section className="hero">
         <div>
           <div className="eyebrow">

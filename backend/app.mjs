@@ -6,6 +6,13 @@ import { z } from "zod";
 import { attemptService, HttpError, promptProjection, publicQuestion } from "./attempts.mjs";
 import { accountService, clerkAuthentication, publicUser } from "./auth.mjs";
 const day = 86400000;
+const onboardingSchema = z.strictObject({
+  name: z.string().trim().min(1).max(80),
+  studentClass: z.enum(["class-11", "class-12", "dropper", "other"]),
+  classOther: z.string().trim().min(1).max(80).optional(),
+}).refine((input) => (input.studentClass === "other") === (input.classOther !== undefined), {
+  message: "Please specify your class when selecting Other.",
+});
 const identifier = z.string().min(1).max(140);
 const linkSchema = z.strictObject({ password: z.string().min(1).max(128) });
 const startSchema = z.object({
@@ -161,6 +168,10 @@ export function createApp({
     if (!req.user && req.method === "GET" && req.path === "/profile")
       req.user = await accounts.provision(id);
     if (!req.user) throw new HttpError(403, "Set up your Rankbit account first.");
+    if (req.user.onboardingRequired === true &&
+        !(req.method === "GET" && req.path === "/profile") &&
+        !(req.method === "POST" && req.path === "/onboarding"))
+      throw new HttpError(403, "Complete account setup to continue.", "ONBOARDING_REQUIRED");
     next();
   });
 
@@ -168,13 +179,27 @@ export function createApp({
     user?.trialExpires
       ? { plan: "trial", expiry: new Date(user.trialExpires).getTime() }
       : undefined;
-  app.get("/api/profile", async (req, res) => {
-    res.json({
-      user: publicUser(req.user),
-      attempts: await attempts.list(req.user._id),
-      bookmarks: req.user.bookmarks ?? [],
-      subscription: access(req.user),
-    });
+  const profile = async (user) => ({
+    user: publicUser(user),
+    ...(user.onboardingRequired === true ? { onboardingRequired: true } : {}),
+    attempts: user.onboardingRequired === true ? [] : await attempts.list(user._id),
+    bookmarks: user.onboardingRequired === true ? [] : user.bookmarks ?? [],
+    subscription: access(user),
+  });
+  app.get("/api/profile", async (req, res) => res.json(await profile(req.user)));
+  app.post("/api/onboarding", async (req, res) => {
+    const input = check(onboardingSchema, req.body);
+    const id = req.user._id;
+    const now = new Date();
+    // Existing trial fields always win, including on a retried request.
+    const pending = { _id: id, onboardingRequired: true };
+    const completed = { ...input, onboardingRequired: false, onboardingCompletedAt: now };
+    const activated = await users.updateOne(
+      { ...pending, trialStartedAt: { $exists: false }, trialExpires: { $exists: false } },
+      { $set: { ...completed, trialStartedAt: now, trialExpires: new Date(now.getTime() + day) } },
+    );
+    if (!activated.matchedCount) await users.updateOne(pending, { $set: completed });
+    res.json(await profile(await accounts.mapped(req.user.clerkUserId)));
   });
   app.patch("/api/profile", async (req, res) => {
     const input = check(

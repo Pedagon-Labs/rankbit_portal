@@ -15,6 +15,7 @@ type Profile = {
   attempts: Attempt[];
   bookmarks: string[];
   subscription?: Subscription;
+  onboardingRequired?: boolean;
 };
 type Portal = {
   active?: string;
@@ -133,6 +134,15 @@ function edit(
 }
 export function useProfile() {
   return usePortal(current);
+}
+export async function completeOnboarding(input: {
+  name: string;
+  studentClass: string;
+  classOther?: string;
+}) {
+  const owner = usePortal.getState().active;
+  const updated = await api<Profile>("/api/onboarding", "POST", input);
+  edit(() => updated, owner);
 }
 export function resetClerkProfile(signedIn: boolean) {
   usePortal.setState({

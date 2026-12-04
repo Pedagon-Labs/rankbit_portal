@@ -1,0 +1,13 @@
+.onboarding{min-height:100dvh;background:#181818;color:#f5f3ee;padding:clamp(1rem,4vw,3rem);--rankbit-wordmark:#f5f3ee;--card:#222;--text:#f5f3ee;--muted:#a5a39d;--line:#363636;--accent:#e9b64c;--button:#e9b64c;--button-text:#181818}
+.onboarding-header{max-width:72rem;margin:auto;display:flex;justify-content:space-between;align-items:center;gap:1rem}
+.onboarding-card{width:min(100%,34rem);margin:clamp(2rem,8vh,6rem) auto 0;padding:clamp(1.25rem,5vw,2.75rem);border:1px solid var(--line);border-radius:1rem;background:var(--card)}
+.onboarding-card h1{font-size:clamp(1.8rem,5vw,2.5rem);margin:.35rem 0}
+.onboarding-card>p:not(.eyebrow),.onboarding-card small{color:var(--muted)}
+.onboarding-card .stack{margin-top:1.5rem}
+.onboarding-card fieldset{padding:0;margin:0;border:0;min-width:0}
+.onboarding-card legend{padding:0;margin-bottom:.6rem;font-weight:600}
+.onboarding-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.55rem}
+.onboarding-options label{display:flex;align-items:center;gap:.5rem;padding:.7rem;border:1px solid var(--line);border-radius:.55rem;cursor:pointer}
+.onboarding-options input{width:1rem;height:1rem;accent-color:#e9b64c;margin:0}
+.onboarding-options label:has(input:checked){border-color:#e9b64c;background:#3e311b}
+.onboarding .button.primary{background:#e9b64c;color:#181818}

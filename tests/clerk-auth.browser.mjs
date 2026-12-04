@@ -79,6 +79,7 @@ try {
   const firstToken = (await firstResponse.request().allHeaders()).authorization;
   assert.match(firstToken, /^Bearer /);
   assert.equal(profile.user.email, email);
+  assert.equal(profile.onboardingRequired, true);
   console.log("Protected route redirect, email signup, verification and Clerk bearer session passed");
 
   const call = async (path, method = "GET", data) => {
@@ -87,7 +88,16 @@ try {
     assert.ok(response.ok(), path + " " + response.status());
     return response.json();
   };
-  const trial = await call("/trial", "POST");
+  await page.goto(site + "/history");
+  await page.waitForURL("**/onboarding");
+  await page.reload();
+  await page.getByLabel("Full name").fill("Onboarded QA");
+  await page.getByRole("radio", { name: "Other" }).check();
+  await page.getByLabel("Please specify").fill("University");
+  await action("Start my free trial").click();
+  await page.getByText("Your 24-hour free trial is active.").waitFor();
+  const trial = (await call("/profile")).subscription;
+  assert.ok(trial.expiry - Date.now() > 86_390_000 && trial.expiry - Date.now() <= 86_400_000);
   assert.equal((await call("/trial", "POST")).expiry, trial.expiry);
   const attempt = await call("/attempts", "POST", { source: "paper", sourceId: "clerk-qa-paper", mode: "exam" });
   const batch = page.waitForResponse((response) =>

@@ -221,6 +221,39 @@ test(
         request("/api/profile", "GET", undefined, other),
       ]);
       assert.equal(concurrent[0].body.user.id, concurrent[1].body.user.id);
+      assert.equal(concurrent[0].body.onboardingRequired, true);
+      assert.equal(concurrent[0].body.subscription, undefined);
+      const pendingUser = concurrent[0].body.user.id;
+      assert.equal((await users.findOne({ _id: pendingUser })).trialExpires, undefined);
+      for (const [route, method] of [["catalogue", "GET"], ["trial", "POST"], ["attempts", "POST"], ["payments", "GET"]]) {
+        assert.equal((await request("/api/" + route, method, undefined, other)).body.code, "ONBOARDING_REQUIRED");
+      }
+      const onboard = (body, identity = other) => request("/api/onboarding", "POST", body, identity);
+      assert.equal((await onboard({ name: "QA", studentClass: "other" })).status, 400);
+      assert.equal((await onboard({ name: "QA", studentClass: "class-12", trialExpires: 1 })).status, 400);
+      assert.equal((await onboard({ name: "QA", studentClass: "class-12", classOther: "Invalid" })).status, 400);
+      assert.equal((await request("/api/profile", "GET", undefined, other)).body.onboardingRequired, true);
+      const started = await Promise.all([
+        onboard({ name: "Edited name", studentClass: "other", classOther: "University" }),
+        onboard({ name: "Edited name", studentClass: "other", classOther: "University" }),
+      ]);
+      assert.ok(started.every(({ status }) => status === 200));
+      assert.equal(started[0].body.subscription.expiry, started[1].body.subscription.expiry);
+      const saved = await users.findOne({ _id: pendingUser });
+      assert.equal(saved.name, "Edited name");
+      assert.equal(saved.classOther, "University");
+      assert.equal(saved.trialExpires - saved.trialStartedAt, 86400000);
+      assert.equal(saved.onboardingCompletedAt.getTime(), saved.trialStartedAt.getTime());
+      assert.equal((await onboard({ name: "Changed again", studentClass: "dropper" })).body.user.name, "Edited name");
+      for (const studentClass of ["class-11", "class-12", "dropper"]) {
+        const who = clerk.identity(studentClass + "@example.test");
+        await request("/api/profile", "GET", undefined, who);
+        assert.equal((await onboard({ name: "QA " + studentClass, studentClass }, who)).status, 200);
+      }
+      await users.updateOne({ _id: pendingUser }, { $set: { trialExpires: new Date(1) } });
+      assert.equal((await onboard({ name: "Edited name", studentClass: "dropper" })).body.subscription.expiry, 1);
+      assert.equal((await request("/api/attempts", "POST", config, other)).status, 403);
+      assert.equal((await onboard({ name: "Existing student", studentClass: "dropper" }, token)).body.subscription.expiry, trial.body.expiry);
       assert.equal(
         (await request(path, "GET", undefined, other))
           .status,

@@ -3,7 +3,7 @@ import { useState, type FormEvent, type ReactNode } from "react";
 import { Navigate, useLocation } from "react-router-dom";
 import { Brand } from "../../components/ui";
 import { api } from "../../services/api";
-import { restoreProfile, usePortal } from "../../stores/portal";
+import { restoreProfile, usePortal, useProfile } from "../../stores/portal";
 
 function Layout({ children }: { children: ReactNode }) {
   return (
@@ -26,6 +26,7 @@ function Layout({ children }: { children: ReactNode }) {
 export default function ClerkAuth() {
   const { pathname, state } = useLocation();
   const active = usePortal((s) => s.active);
+  const pending = useProfile()?.onboardingRequired;
   const signedIn = usePortal((s) => s.clerkSignedIn);
   const linkRequired = usePortal((s) => s.linkRequired);
   const logout = usePortal((s) => s.logout);
@@ -37,7 +38,7 @@ export default function ClerkAuth() {
   const from = typeof state?.from === "string" &&
     /^\/(?!\/)/.test(state.from) && !state.from.includes("\\") ? state.from : "/";
 
-  if (active) return <Navigate to={from} replace />;
+  if (active) return <Navigate to={pending ? "/onboarding" : from} replace />;
   if (signedIn && linkRequired && !linking)
     return <Navigate to="/link-account" state={state} replace />;
   if (!signedIn && linking) return <Navigate to="/login" state={state} replace />;

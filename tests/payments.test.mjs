@@ -206,6 +206,7 @@ test(
       const signup = async (email) => {
         const token = clerk.identity(email);
         assert.equal((await request("/profile", "GET", undefined, token)).status, 200);
+        assert.equal((await request("/onboarding", "POST", { name: "QA", studentClass: "class-12" }, token)).status, 200);
         return token;
       };
       const main = await signup("qa@example.test"),
@@ -213,6 +214,8 @@ test(
         outsider = await signup("outsider@example.test");
       const call = (path, method, body, token = main) =>
         request(path, method, body, token);
+      const startingTrial = (await call("/profile")).body.subscription;
+      assert.equal(startingTrial.plan, "trial");
       assert.equal(
         (
           await call(
@@ -348,7 +351,7 @@ test(
         (await call(p + "/confirm", "POST", valid)).body.testExpiresAt,
         paid.testExpiresAt,
       );
-      assert.equal((await call("/profile")).body.subscription, undefined);
+      assert.deepEqual((await call("/profile")).body.subscription, startingTrial);
       await db
         .collection("payment_orders")
         .updateOne(

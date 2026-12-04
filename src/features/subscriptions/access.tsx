@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { Zap } from "lucide-react";
 import type { Subscription } from "../../types";
 import { useProfile } from "../../stores/portal";
+import { apiNow } from "../../services/api";
 export const access = {
   trialMs: 86400000,
 };
@@ -23,9 +24,9 @@ export function accessLabel(s: Subscription | undefined, now: number) {
     : "Active " + (s.plan === "session" ? "Session 1 Pass" : "Seasonal Pass");
 }
 export function useNow(interval = 30000) {
-  const [now, setNow] = useState(Date.now);
+  const [now, setNow] = useState(apiNow);
   useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), interval);
+    const timer = setInterval(() => setNow(apiNow()), interval);
     return () => clearInterval(timer);
   }, [interval]);
   return now;
@@ -46,7 +47,7 @@ export function AccessBadge() {
 
 export function canStudy(
   profile: { user: { id: string }; subscription?: Subscription },
-  now = Date.now(),
+  now = apiNow(),
 ) {
   if (profile.user.id === "demo") return true;
   const s = profile.subscription;
