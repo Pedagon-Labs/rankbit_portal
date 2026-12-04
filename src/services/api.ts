@@ -16,12 +16,17 @@ export async function api<T>(
   path: string,
   method = "GET",
   body?: unknown,
+  options?: Pick<RequestInit, "priority" | "signal">,
 ): Promise<T> {
   const started = Date.now();
+  const timeout = AbortSignal.timeout(15000);
   const res = await fetch(base + path, {
     method,
     credentials: "include",
-    signal: AbortSignal.timeout(15000),
+    priority: options?.priority,
+    signal: options?.signal && typeof AbortSignal.any === "function"
+      ? AbortSignal.any([options.signal, timeout])
+      : timeout,
     ...(body !== undefined
       ? {
           headers: { "Content-Type": "application/json" },

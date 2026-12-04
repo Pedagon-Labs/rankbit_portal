@@ -28,6 +28,11 @@ const Account = lazy(() => import("../features/settings/Account"));
 const client = new QueryClient({
   defaultOptions: { queries: { staleTime: Infinity, retry: false } },
 });
+usePortal.subscribe((state, previous) => {
+  if (state.active === previous.active) return;
+  for (const queryKey of [["assessment-question"], ["question"], ["review"]])
+    client.removeQueries({ queryKey });
+});
 function Protected() {
   const active = usePortal((s) => s.active);
   const loc = useLocation();
@@ -121,8 +126,13 @@ function App() {
   const issue = usePortal((s) => s.issue);
   useEffect(() => {
     void restoreProfile().catch(() => undefined);
-    window.addEventListener("online",retrySaves);
-    return () => window.removeEventListener("online",retrySaves);
+    const reconnect = () => {
+      if (usingApi && !usePortal.getState().active)
+        void restoreProfile().catch(() => undefined);
+      else retrySaves();
+    };
+    window.addEventListener("online", reconnect);
+    return () => window.removeEventListener("online", reconnect);
   }, []);
   useEffect(() => {
     const media = matchMedia("(prefers-color-scheme: dark)");

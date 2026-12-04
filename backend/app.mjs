@@ -3,7 +3,7 @@ import { paymentService, paymentSettings } from "./payments.mjs";
 import helmet from "helmet";
 import { rateLimit } from "express-rate-limit";
 import { z } from "zod";
-import { attemptService, HttpError, publicQuestion } from "./attempts.mjs";
+import { attemptService, HttpError, promptProjection, publicQuestion } from "./attempts.mjs";
 import {
   authenticatedUser,
   createSession,
@@ -29,14 +29,19 @@ const startSchema = z.object({
   ids: z.array(identifier).max(180).default([]),
   minutes: z.number().int().min(1).max(240).optional(),
 });
+const operation = {
+  writer: z.uuid().optional(),
+  sequence: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
+};
 const changeSchema = z.union([
-  z.strictObject({ index: z.number().int().min(0).max(179) }),
+  z.strictObject({ index: z.number().int().min(0).max(179), ...operation }),
   z
     .strictObject({
       questionId: identifier,
       value: z.string().max(40).nullable().optional(),
       review: z.boolean().optional(),
       check: z.literal(true).optional(),
+      ...operation,
     })
     .refine(
       (data) =>
@@ -44,7 +49,7 @@ const changeSchema = z.union([
         data.review !== undefined ||
         data.check === true,
     ),
-]);
+]).refine(({ writer, sequence }) => (writer === undefined) === (sequence === undefined));
 const check = (schema, value) => {
   const result = schema.safeParse(value);
   if (!result.success)
@@ -83,6 +88,10 @@ export function createApp({
   app.disable("x-powered-by");
   if (trustProxy) app.set("trust proxy", "loopback");
   app.use(helmet({ crossOriginResourcePolicy: { policy: "cross-origin" } }));
+  app.use("/api", (_req, res, next) => {
+    res.set("Cache-Control", "private, no-store");
+    next();
+  });
   app.post(
     "/api/payments/razorpay/webhook",
     limit(180, 60_000),
@@ -142,13 +151,11 @@ export function createApp({
       return res.status(403).json({ error: "Use HTTPS to access the API." });
     next();
   });
-  app.use("/api", limit(600, 60_000), (_req, res, next) => {
-    res.set({
-      "Cache-Control": "no-store",
-      "X-Rankbit-Time": String(Date.now()),
-    });
+  app.use("/api", (_req, res, next) => {
+    res.set("X-Rankbit-Time", String(Date.now()));
     next();
   });
+  app.use("/api", limit(600, 60_000));
   const authLimit = limit(15, 15 * 60_000);
   app.post("/api/auth/register", authLimit, async (req, res) => {
     const input = check(registerSchema, req.body);
@@ -281,7 +288,7 @@ export function createApp({
       .collection("questions")
       .findOne(
         { _id: id },
-        { projection: { meta: 1, html: 1, options: 1, optionLabels: 1 } },
+        { projection: promptProjection },
       );
     if (!doc) throw new HttpError(404, "Question unavailable.");
     res.json(publicQuestion(doc));
@@ -305,6 +312,11 @@ export function createApp({
   app.get("/api/attempts/:id", async (req, res) =>
     res.json(await attempts.get(req.user._id, check(z.uuid(), req.params.id))),
   );
+  app.get("/api/attempts/:id/questions", async (req, res) => {
+    const ids = check(z.string().transform((value) => value.split(","))
+      .pipe(z.array(identifier).min(1).max(2)), req.query.ids);
+    res.json(await attempts.prompts(req.user._id, check(z.uuid(), req.params.id), ids));
+  });
   app.patch("/api/attempts/:id", async (req, res) =>
     res.json(
       await attempts.change(

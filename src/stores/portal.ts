@@ -22,6 +22,7 @@ type Portal = {
   theme: "light" | "dark" | "system";
   issue?: string;
   restoring: boolean;
+  saveStatus: Record<string, "pending" | "failed">;
   setTheme: (theme: Portal["theme"]) => void;
   login: (user: User) => void;
   logout: () => void;
@@ -36,6 +37,7 @@ export const usePortal = create<Portal>()(
       profiles: {},
       theme: "light",
       restoring: usingApi,
+      saveStatus: {},
       setTheme: (theme) => set({ theme }),
       login: (user) =>
         set((s) => ({
@@ -51,7 +53,6 @@ export const usePortal = create<Portal>()(
         if (!usingApi) return set({ active: undefined });
         void api("/api/auth/logout", "POST")
           .then(() => {
-            queues.clear();
             set({ active: undefined, profiles: {}, issue: undefined });
           })
           .catch(showIssue);
@@ -138,13 +139,20 @@ export async function restoreProfile() {
   usePortal.setState({ restoring: true, issue: undefined });
   try {
     const p = await api<Profile>("/api/profile");
-    usePortal.setState({ active: p.user.id, profiles: { [p.user.id]: p } });
+    const attempts = recoverSaves(p);
+    usePortal.setState({ active: p.user.id, profiles: {
+      [p.user.id]: { ...p, attempts },
+    } });
+    storeQueue();
+    retrySaves();
   } catch (error) {
     if (!(error instanceof ApiError && error.status === 401)) {
       showIssue(error);
       throw error;
     }
     usePortal.setState({ active: undefined, profiles: {} });
+    storeQueue();
+    storeQueue();
   } finally {
     usePortal.setState({ restoring: false });
   }
@@ -155,7 +163,6 @@ export function showIssue(error: unknown) {
     error.status === 401 &&
     usePortal.getState().active
   ) {
-    queues.clear();
     usePortal.setState({ active: undefined, profiles: {} });
   }
   usePortal.setState({
@@ -184,14 +191,82 @@ type Change =
       review?: boolean;
       check?: true;
     };
-type Queue = { owner: string; items: Change[]; running?: Promise<void> };
+type Operation = Change & { writer: string; sequence: number };
+type Queue = {
+  owner: string;
+  writer: string;
+  sequence: number;
+  items: Operation[];
+  running?: Promise<void>;
+  retry?: ReturnType<typeof setTimeout>;
+  failures: number;
+};
 const queues = new Map<string, Queue>();
 const submissions = new Map<string, Promise<void>>();
 const retryAfter = new Map<string, number>();
+const storageKey = "rankbit-pending-assessment-saves";
+function storeQueue() {
+  try {
+    const pending = [...queues].filter(([, queue]) => queue.items.length)
+      .map(([id, { owner, writer, sequence, items }]) => [id, { owner, writer, sequence, items }]);
+    if (pending.length) sessionStorage.setItem(storageKey, JSON.stringify(pending));
+    else sessionStorage.removeItem(storageKey);
+  } catch {
+    // Keep saving from memory when browser storage is unavailable.
+  }
+}
+
+usePortal.subscribe((state, previous) => {
+  if (!previous.active || state.active === previous.active) return;
+  for (const [id, queue] of queues) {
+    if (queue.owner === state.active) continue;
+    clearTimeout(queue.retry);
+    queues.delete(id);
+  }
+  storeQueue();
+  usePortal.setState({ saveStatus: {} });
+});
+
+function recoverSaves(profile: Profile) {
+  let pending: Map<string, Queue>;
+  try {
+    pending = new Map(JSON.parse(sessionStorage.getItem(storageKey) ?? "[]"));
+  } catch {
+    return profile.attempts;
+  }
+  return profile.attempts.map((attempt) => {
+    const queue = queues.get(attempt.id) ?? pending.get(attempt.id);
+    if (!queue || queue.owner !== profile.user.id || attempt.finished !== undefined)
+      return attempt;
+    const recovered = { ...queue, failures: 0 };
+    if (!queues.has(attempt.id)) queues.set(attempt.id, recovered);
+    const now = apiNow();
+    return queue.items.reduce((current, item) => {
+      if ("index" in item) return transition(current, item.index, now);
+      return response(current, {
+        ...(item.value !== undefined ? { value: item.value ?? undefined, checked: undefined } : {}),
+        ...(item.review !== undefined ? { review: item.review } : {}),
+      }, now, item.questionId);
+    }, attempt);
+  });
+}
+
+function setSaveStatus(id: string, status?: "pending" | "failed") {
+  usePortal.setState(({ saveStatus }) => {
+    const next = { ...saveStatus };
+    if (status) next[id] = status;
+    else delete next[id];
+    return { saveStatus: next };
+  });
+}
+
 async function flushAttempt(id: string) {
   const queue = queues.get(id);
-  if (!queue) return;
+  if (!queue?.items.length || queue.owner !== usePortal.getState().active) return;
   if (queue.running) return queue.running;
+  clearTimeout(queue.retry);
+  queue.retry = undefined;
+  setSaveStatus(id, "pending");
   queue.running = (async () => {
     while (queue.items.length && queues.get(id) === queue) {
       const next = await api<Attempt>(
@@ -199,36 +274,71 @@ async function flushAttempt(id: string) {
         "PATCH",
         queue.items[0],
       );
+      if (queues.get(id) !== queue) return;
       queue.items.shift();
-      if (next.finished) queue.items.length = 0;
-      if (!queue.items.length)
+      queue.failures = 0;
+      if (next.finished !== undefined) queue.items.length = 0;
+      storeQueue();
+      if (!queue.items.length) {
         edit(
           (p) => ({
             ...p,
-            attempts: p.attempts.map((a) => (a.id === id ? next : a)),
+            attempts: p.attempts.map((a) => (a.id === id ? { ...next, config: a.config } : a)),
           }),
           queue.owner,
         );
+        setSaveStatus(id);
+        if (next.finished !== undefined) queues.delete(id);
+      }
     }
-    usePortal.setState({ issue: undefined });
-  })().finally(() => {
+  })().catch((error) => {
+    if (queues.get(id) !== queue) throw error;
+    if (error instanceof ApiError && error.status === 401) {
+      showIssue(error);
+      throw error;
+    }
+    setSaveStatus(id, "failed");
+    const transient = !(error instanceof ApiError) ||
+      error.status === 409 || error.status === 429 || error.status >= 500;
+    if (transient && navigator.onLine) {
+      const delay = Math.min(30_000, 1000 * 2 ** Math.min(queue.failures++, 5));
+      queue.retry = setTimeout(() => retryAttemptSave(id), delay + Math.random() * 250);
+    }
+    throw error;
+  }).finally(() => {
     queue.running = undefined;
-    if (!queue.items.length && queues.get(id) === queue) queues.delete(id);
   });
   return queue.running;
 }
 function queueChange(id: string, input: Change) {
   const owner = usePortal.getState().active;
   if (!owner) return;
-  const queue = queues.get(id) ?? { owner, items: [] };
+  const queue = queues.get(id) ?? {
+    owner, items: [], writer: crypto.randomUUID(), sequence: 0, failures: 0,
+  };
   queues.set(id, queue);
-  queue.items.push(input);
-  void flushAttempt(id).catch(showIssue);
+  const tail = queue.items.at(-1);
+  // Keep the in-flight operation immutable and collapse only unsent value edits.
+  if (queue.items.length > (queue.running ? 1 : 0) &&
+      tail && "questionId" in tail && "questionId" in input &&
+      tail.questionId === input.questionId && tail.value !== undefined &&
+      input.value !== undefined && tail.review === undefined && input.review === undefined &&
+      !tail.check && !input.check)
+    queue.items.pop();
+  queue.items.push({ ...input, writer: queue.writer, sequence: ++queue.sequence });
+  storeQueue();
+  if (!queue.retry && !queue.failures && navigator.onLine) retryAttemptSave(id);
+  else if (!navigator.onLine && !queue.running) setSaveStatus(id, "failed");
+}
+export function retryAttemptSave(id: string) {
+  void flushAttempt(id).catch(() => undefined);
 }
 export function retrySaves() {
-  for (const id of queues.keys()) void flushAttempt(id).catch(showIssue);
+  for (const id of queues.keys()) retryAttemptSave(id);
 }
 export function move(id: string, n: number) {
+  const a = profile()?.attempts.find((a) => a.id === id);
+  if (!a || a.index === n || submissions.has(id)) return;
   usePortal.getState().updateAttempt(id, (a) => transition(a, n, apiNow()));
   if (usingApi) queueChange(id, { index: n });
 }
@@ -274,22 +384,32 @@ export function submit(id: string, automatic = false): Promise<void> {
   if (!p || !a || a.finished !== undefined) return Promise.resolve();
   const now = Date.now();
   const completion = usingApi
-    ? flushAttempt(id).then(() =>
-        automatic
+    ? flushAttempt(id).catch((error) => {
+        if (!automatic) throw error;
+      }).then(() => {
+        if (profile()?.user.id !== p.user.id) throw new Error("Sign in to continue.");
+        return automatic
           ? api<Attempt>("/api/attempts/" + id)
-          : api<Attempt>("/api/attempts/" + id + "/submit", "POST"),
-      )
+          : api<Attempt>("/api/attempts/" + id + "/submit", "POST");
+      })
     : loadKeys(a.config.ids).then((questions) => finish(a, questions, now));
   const task = completion
-    .then((completed) =>
+    .then((completed) => {
+      if (profile()?.user.id !== p.user.id) return;
+      if (completed.finished !== undefined) {
+        clearTimeout(queues.get(id)?.retry);
+        queues.delete(id);
+        storeQueue();
+        setSaveStatus(id);
+      }
       edit(
         (p) => ({
           ...p,
           attempts: p.attempts.map((a) => (a.id === id ? completed : a)),
         }),
         p.user.id,
-      ),
-    )
+      );
+    })
     .finally(() => submissions.delete(id));
   submissions.set(id, task);
   return task;

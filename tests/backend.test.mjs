@@ -63,7 +63,7 @@ test(
         items.map((meta) => ({
           _id: meta.id,
           paperId: "paper",
-          meta,
+          meta: { ...meta, answer: "private fixture", explanation: "private fixture" },
           html: "<p>Question</p>",
           options: ["a", "b", "c", "d"],
           acceptedAnswers: meta.id === "normal" ? ["0", "3"] : [],
@@ -116,6 +116,7 @@ test(
           status: res.status,
           body: await res.json(),
           cookie: res.headers.get("set-cookie") ?? "",
+          cacheControl: res.headers.get("cache-control"),
         };
       }
       const email = "one@example.test",
@@ -184,6 +185,19 @@ test(
       assert.equal(publicPrompt.status, 200);
       assert.equal(publicPrompt.body.acceptedAnswers, undefined);
       assert.equal(publicPrompt.body.explanationHtml, undefined);
+      const batchPath = path + "/questions?ids=normal,bonus";
+      const batch = await request(batchPath);
+      assert.equal(batch.status, 200);
+      assert.equal(batch.cacheControl, "private, no-store");
+      assert.deepEqual(batch.body.map(({ id }) => id).sort(), ["bonus", "normal"]);
+      for (const prompt of batch.body) {
+        assert.equal(prompt.acceptedAnswers, undefined);
+        assert.equal(prompt.answer, undefined);
+        assert.equal(prompt.explanation, undefined);
+        assert.equal(prompt.explanationHtml, undefined);
+      }
+      assert.equal((await request(path + "/questions?ids=normal,outside")).status, 404);
+      assert.equal((await request(batchPath, "GET", undefined, "")).status, 401);
       assert.equal(
         (await request("/api/questions/normal/review?attempt=" + id)).status,
         403,
@@ -197,6 +211,12 @@ test(
         ).status,
         200,
       );
+      const writer = randomUUID();
+      const write = (sequence, value) =>
+        request(path, "PATCH", { questionId: "normal", writer, sequence, value });
+      assert.equal((await write(2, "3")).status, 200);
+      assert.equal((await write(1, "0")).body.responses.normal.value, "3");
+      assert.equal((await write(2, "0")).body.responses.normal.value, "3");
       const logout = await request("/api/auth/logout", "POST");
       assert.equal(logout.status, 200);
       assert.equal((await request(path)).status, 401);
@@ -225,6 +245,10 @@ test(
       assert.equal(
         (await request(path, "GET", undefined, other.cookie.split(";")[0]))
           .status,
+        404,
+      );
+      assert.equal(
+        (await request(batchPath, "GET", undefined, other.cookie.split(";")[0])).status,
         404,
       );
       assert.equal(

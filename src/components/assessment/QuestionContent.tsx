@@ -100,13 +100,12 @@ const allowedAttributes = [
   "span",
 ];
 
+const bankImage = /^\/?assets\/images\/([a-f0-9]{32}\.(?:png|webp|jpe?g|gif))$/i;
+
 DOMPurify.addHook("uponSanitizeAttribute", (node, attribute) => {
   const tag = node.nodeName.toLowerCase();
   if (attribute.attrName === "src") {
-    const match =
-      /^\/?assets\/images\/([a-f0-9]{32}\.(?:png|webp|jpe?g|gif))$/i.exec(
-        attribute.attrValue,
-      );
+    const match = bankImage.exec(attribute.attrValue);
     attribute.keepAttr = tag === "img" && !!match;
     if (match) attribute.attrValue = apiImage(match[1]);
   }
@@ -149,6 +148,21 @@ function safeAsset(url: string) {
   return /^\/assets\/[\w/-]+\.(?:svg|png|webp|jpe?g)$/i.test(url)
     ? url
     : undefined;
+}
+
+export function questionImageUrls(question: Question) {
+  const urls = new Set<string>();
+  for (const html of [question.html, ...(question.options ?? [])]) {
+    for (const [, src] of html.matchAll(/<img\b[^>]*?\ssrc\s*=\s*["']([^"']+)["']/gi)) {
+      const match = bankImage.exec(src);
+      if (match) urls.add(apiImage(match[1]));
+    }
+  }
+  for (const asset of question.assets ?? []) {
+    const url = safeAsset(asset.url);
+    if (url) urls.add(url);
+  }
+  return urls;
 }
 
 export function QuestionContent({ question }: { question: Question }) {

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useBlocker, useNavigate, useParams } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
 import { Bookmark, Check, Clock3, Flag, Grid3X3, Moon, X } from "lucide-react";
 import { Brand, Empty } from "../../components/ui";
 import { Modal } from "../../components/ui/Modal";
@@ -11,11 +12,13 @@ import {
 } from "../../components/assessment/QuestionContent";
 import { apiNow, usingApi } from "../../services/api";
 import { questionById } from "../../services/catalogue";
-import { useQuestion, useReviewedQuestion } from "../../hooks/data";
+import { useReviewedQuestion } from "../../hooks/data";
+import { useAttemptQuestion } from "./useAttemptQuestion";
 import {
   usePortal,
   useProfile,
   move,
+  retryAttemptSave,
   saveResponse,
   submit,
 } from "../../stores/portal";
@@ -47,9 +50,10 @@ function clock(ms: number) {
 }
 export default function Exam() {
   const { id } = useParams();
-  const a = useProfile()?.attempts.find((a) => a.id === id);
-  return a ? (
-    <Workspace key={a.id} attempt={a} />
+  const profile = useProfile();
+  const attempt = profile?.attempts.find((a) => a.id === id);
+  return profile && attempt ? (
+    <Workspace key={profile.user.id + ":" + attempt.id} attempt={attempt} />
   ) : (
     <main className="loading">
       <Empty>
@@ -60,9 +64,11 @@ export default function Exam() {
 }
 function Workspace({ attempt: a }: { attempt: Attempt }) {
   const navigate = useNavigate();
+  const client = useQueryClient();
   const profile = useProfile()!;
   const bookmark = usePortal((s) => s.bookmark);
   const setTheme = usePortal((s) => s.setTheme);
+  const saveStatus = usePortal((s) => s.saveStatus[a.id]);
   const [dialog, setDialog] = useState<"submit" | "leave">();
   const [palette, setPalette] = useState(false);
   const [error, setError] = useState("");
@@ -111,7 +117,7 @@ function Workspace({ attempt: a }: { attempt: Attempt }) {
     else navigate("/history");
   }
   const id = a.config.ids[a.index];
-  const content = useQuestion(id, a.finished === undefined);
+  const content = useAttemptQuestion(profile.user.id, a);
   const q = content.data ?? questionById.get(id);
   const r = a.responses[id];
   const answered = (ids: string[]) =>
@@ -152,11 +158,12 @@ function Workspace({ attempt: a }: { attempt: Attempt }) {
   }
   useEffect(() => {
     if (a.finished !== undefined) {
+      client.removeQueries({ queryKey: ["assessment-question", profile.user.id, a.id] });
       navigate("/reports/" + a.id, { replace: true });
       return;
     }
     if (expired(a, now) && !submitting && !submissionError) void complete(true);
-  }, [a, now, navigate]);
+  }, [a, now, navigate, client, profile.user.id]);
   useEffect(() => {
     if (a.finished !== undefined) return;
     const warn = (e: BeforeUnloadEvent) => {
@@ -208,8 +215,14 @@ function Workspace({ attempt: a }: { attempt: Attempt }) {
         <Brand />
         <div className="exam-name">
           <strong>{a.config.title}</strong>
-          <small>
-            <Check size={13} /> Saved on this device
+          <small aria-live="polite">
+            {saveStatus === "failed" ? (
+              <button className="text-button" onClick={() => retryAttemptSave(a.id)}>
+                Save failed. Retry
+              </button>
+            ) : saveStatus === "pending" ? "Saving…" : (
+              <><Check size={13} /> {usingApi ? "Saved" : "Saved on this device"}</>
+            )}
           </small>
         </div>
         <div className="exam-tools">

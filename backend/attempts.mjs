@@ -40,6 +40,25 @@ export const publicQuestion = ({ meta, html, options, optionLabels }) => ({
   optionLabels,
 });
 const projection = { meta: 1, acceptedAnswers: 1 };
+export const promptProjection = {
+  _id: 0,
+  html: 1,
+  options: 1,
+  optionLabels: 1,
+  "meta.id": 1,
+  "meta.subject": 1,
+  "meta.chapter": 1,
+  "meta.year": 1,
+  "meta.kind": 1,
+  "meta.multiple": 1,
+  "meta.gradingPending": 1,
+  "meta.gradingMode": 1,
+  "meta.answerVerification": 1,
+  "meta.bonusMarks": 1,
+  "meta.syllabus": 1,
+  "meta.marking": 1,
+  "meta.assets": 1,
+};
 
 export function attemptService(db) {
   const attempts = db.collection("attempts");
@@ -47,15 +66,24 @@ export function attemptService(db) {
   const bank = db.collection("catalogue");
   const owned = (owner, id) => ({ _id: id, owner });
   const now = () => Date.now();
-  async function mutate(owner, id, change) {
+  async function mutate(owner, id, change, operation) {
     for (let i = 0; i < 8; i++) {
       const doc = await attempts.findOne(owned(owner, id));
       if (!doc) throw noAttempt();
+      const writer = operation?.writer;
+      if (writer && (doc.saveSequences?.[writer] ?? 0) >= operation.sequence)
+        return doc.attempt;
       const next = await change(doc.attempt);
       if (next === doc.attempt) return next;
       const updated = await attempts.updateOne(
         { ...owned(owner, id), version: doc.version },
-        { $set: { attempt: next }, $inc: { version: 1 } },
+        {
+          $set: {
+            attempt: next,
+            ...(writer && { ["saveSequences." + writer]: operation.sequence }),
+          },
+          $inc: { version: 1 },
+        },
       );
       if (updated.matchedCount) return next;
     }
@@ -188,6 +216,17 @@ export function attemptService(db) {
         );
       return publicAttempt(doc.attempt);
     },
+    async prompts(owner, id, ids) {
+      const doc = await attempts.findOne(owned(owner, id), {
+        projection: { "attempt.config.ids": 1 },
+      });
+      if (!doc || ids.some((questionId) => !doc.attempt.config.ids.includes(questionId)))
+        throw noAttempt();
+      const docs = await questions.find({ _id: { $in: ids } }, {
+        projection: promptProjection,
+      }).toArray();
+      return docs.map(publicQuestion);
+    },
     async change(owner, id, input) {
       const at = now();
       return publicAttempt(
@@ -201,7 +240,7 @@ export function attemptService(db) {
           const old = a.responses[input.questionId] ?? { visited: true, ms: 0 };
           const patch = {};
           if (input.value !== undefined) {
-            const doc = await questions.findOne(
+            const doc = input.value === null ? undefined : await questions.findOne(
               { _id: input.questionId },
               { projection: { meta: 1 } },
             );
@@ -222,7 +261,7 @@ export function attemptService(db) {
               [input.questionId]: { ...old, ...patch },
             },
           };
-        }),
+        }, input),
       );
     },
     async submit(owner, id) {
