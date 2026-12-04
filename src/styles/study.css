@@ -160,6 +160,14 @@
   gap: 2px;
   text-align: start;
 }
+.practice-chapter {
+  height: 100%;
+  text-decoration: none;
+}
+.practice-chapter:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
 .practice-chapter:hover,
 .practice-question-link[aria-current] {
   border-color: var(--accent);
