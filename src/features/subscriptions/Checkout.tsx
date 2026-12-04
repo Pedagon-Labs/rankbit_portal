@@ -239,7 +239,7 @@ export default function Checkout() {
         amount: order.amount,
         currency: "INR",
         name: "Rankbit",
-        description: titles[order.plan] + (live ? " · Live QA" : " · Test Mode"),
+        description: titles[order.plan] + (live ? "" : " · Test Mode"),
         theme: { color: "#bf801c" },
         handler: async (result) => {
           handled = true;
@@ -422,11 +422,11 @@ export default function Checkout() {
                 >
                   {busy
                     ? "Processing…"
-                    : "Pay " + money(quote.amount) + (live ? " · Live QA" : " in Test Mode")}
+                    : "Pay " + money(quote.amount) + (live ? "" : " in Test Mode")}
                 </button>
                 <p className="checkout-footnote">
                   <ShieldCheck size={16} aria-hidden="true" />
-                  {live ? "Razorpay Live QA · Real charge" : "Razorpay Test Mode · No real charge"}
+                  {live ? "Secure checkout by Razorpay" : "Razorpay Test Mode · No real charge"}
                 </p>
               </>
             ) : (

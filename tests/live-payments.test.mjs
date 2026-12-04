@@ -15,8 +15,9 @@ test("live QA checkout verifies, captures, grants once and revokes on refund in 
   try {
     await ensureIndexes(db);
     const now = Date.now();
-    const january = new Date(now + 172_800_000);
-    const april = new Date(now + 345_600_000);
+    const year = new Date(now).getUTCFullYear() + 1;
+    const january = new Date(`${year}-01-31T23:59:59+05:30`);
+    const april = new Date(`${year}-04-30T23:59:59+05:30`);
     const user = { _id: "qa-owner", email: "qa@example.test", trialExpires: new Date(now + 86400000) };
     const outsider = { _id: "outsider", email: "other@example.test" };
     const env = {
@@ -64,13 +65,23 @@ test("live QA checkout verifies, captures, grants once and revokes on refund in 
     const buy = (plan) => ({ plan, mode: "live" });
     await assert.rejects(disabled.create(user, buy("session")), { status: 403 });
     await assert.rejects(service.create(outsider, buy("session")), { status: 403 });
+    const publicEnv = { ...env, RAZORPAY_LIVE_QA_ENABLED: "false",
+      RAZORPAY_LIVE_QA_EMAILS: "", RAZORPAY_LIVE_PUBLIC_ENABLED: "true" };
+    const publicService = paymentService(db, paymentSettings(publicEnv), provider);
+    assert.equal((await publicService.overview(outsider)).mode, "live");
+    const incomplete = paymentService(db, paymentSettings({
+      ...publicEnv, RAZORPAY_LIVE_WEBHOOK_SECRET: "",
+    }), provider);
+    await assert.rejects(incomplete.create(outsider, buy("seasonal")), { status: 403 });
     const overview = await service.overview(user);
     assert.equal(overview.mode, "live");
     assert.deepEqual(overview.plans.map(({ regular, amount, coupon }) => [regular, amount, coupon]),
       [[19900, 9900, "LASTMILE"], [39900, 18900, "LASTMILE"]]);
     assert.ok(overview.plans.every(({ available }) => available));
     const session = await service.create(user, buy("session"));
-    const seasonal = await service.create(user, buy("seasonal"));
+    const seasonal = await publicService.create(user, buy("seasonal"));
+    assert.deepEqual([session.amount, session.coupon, seasonal.amount, seasonal.coupon],
+      [9900, "LASTMILE", 18900, "LASTMILE"]);
     assert.equal((await service.create(user, buy("session"))).id, session.id);
     await assert.rejects(service.status(outsider, session.id), { status: 404 });
 
@@ -114,8 +125,14 @@ test("live QA checkout verifies, captures, grants once and revokes on refund in 
     await signedEvent("payment.authorized", seasonalPayment, env.RAZORPAY_LIVE_WEBHOOK_SECRET, "evt_seasonal");
     assert.deepEqual(await currentAccess(db, user), { plan: "seasonal", expiry: april.getTime() });
     Object.assign(seasonalPayment, { status: "refunded", amount_refunded: seasonal.amount });
-    await signedEvent("refund.processed", seasonalPayment, env.RAZORPAY_LIVE_WEBHOOK_SECRET, "evt_refund");
+    for (let i = 0; i < 2; i++)
+      await signedEvent("refund.processed", seasonalPayment, env.RAZORPAY_LIVE_WEBHOOK_SECRET, "evt_refund");
     assert.deepEqual(await currentAccess(db, user), { plan: "session", expiry: january.getTime() });
+    assert.equal(captureCount, 2);
+    assert.equal(await db.collection("payment_events").countDocuments({
+      mode: "live", event: "refund.processed", orderId: seasonal.orderId,
+      paymentId: seasonalPayment.id, status: "processed",
+    }), 1);
     Object.assign(payment, { status: "refunded", amount_refunded: session.amount });
     await signedEvent("refund.processed", payment, env.RAZORPAY_LIVE_WEBHOOK_SECRET, "evt_refund_session");
     assert.deepEqual(await currentAccess(db, user), { plan: "trial", expiry: user.trialExpires.getTime() });

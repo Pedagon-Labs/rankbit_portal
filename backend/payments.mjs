@@ -66,6 +66,7 @@ export function paymentSettings(env) {
     liveKey: env.RAZORPAY_LIVE_KEY_ID,
     liveSecret: env.RAZORPAY_LIVE_KEY_SECRET,
     liveQaEnabled: env.RAZORPAY_LIVE_QA_ENABLED === "true",
+    livePublicEnabled: env.RAZORPAY_LIVE_PUBLIC_ENABLED === "true",
     liveQaEmails: new Set((env.RAZORPAY_LIVE_QA_EMAILS ?? "")
       .split(",").map((e) => e.trim().toLowerCase()).filter(Boolean)),
     liveExpiry: {
@@ -172,7 +173,8 @@ export function paymentService(db, settings, gateway) {
   const liveConfigured = Boolean(liveWebhook && settings.liveKey?.startsWith("rzp_live_") &&
     settings.liveSecret && settings.liveSecret !== settings.secret);
   const allowed = (user, mode) => mode === "live"
-    ? liveConfigured && settings.liveQaEnabled && settings.liveQaEmails.has(user.email) &&
+    ? liveConfigured && (settings.livePublicEnabled ||
+        (settings.liveQaEnabled && settings.liveQaEmails.has(user.email))) &&
       Object.values(settings.liveExpiry).every(Number.isFinite)
     : configured && settings.emails.has(user.email);
   const assertAllowed = (user, mode) => {
@@ -583,7 +585,8 @@ export function paymentService(db, settings, gateway) {
         throw new HttpError(503, "Razorpay payment status has not caught up.");
       await received.updateOne(
         { _id: receiptId },
-        [{ $set: { mode, status: "processed", processedAt: { $ifNull: ["$processedAt", new Date()] } } }],
+        [{ $set: { mode, event: body.event, orderId, paymentId, status: "processed",
+          processedAt: { $ifNull: ["$processedAt", new Date()] } } }],
         { upsert: true },
       );
     },
