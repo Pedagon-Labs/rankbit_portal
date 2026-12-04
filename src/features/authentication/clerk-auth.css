@@ -63,27 +63,6 @@
   line-height: 1.55;
 }
 
-.rb-auth-branding-copy ul {
-  display: grid;
-  gap: 10px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.rb-auth-branding-copy li {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  font-size: 0.9rem;
-  font-weight: 550;
-}
-
-.rb-auth-branding-copy li svg {
-  flex: none;
-  color: var(--auth-amber);
-}
-
 .rb-auth-main {
   display: grid;
   place-items: center;

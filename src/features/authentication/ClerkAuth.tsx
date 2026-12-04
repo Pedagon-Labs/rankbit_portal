@@ -1,7 +1,6 @@
 import { SignIn, SignUp } from "@clerk/react";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { Navigate, useLocation } from "react-router-dom";
-import { BookOpen, ChartNoAxesCombined, CircleCheck } from "lucide-react";
 import { Brand } from "../../components/ui";
 import { api } from "../../services/api";
 import { restoreProfile, usePortal, useProfile } from "../../stores/portal";
@@ -38,12 +37,6 @@ const authAppearance = {
   },
 };
 
-const features = [
-  { Icon: BookOpen, label: "Previous-year JEE Main papers" },
-  { Icon: CircleCheck, label: "Chapter-wise practice" },
-  { Icon: ChartNoAxesCombined, label: "Performance insights" },
-];
-
 function Layout({ children }: { children: ReactNode }) {
   return (
     <main className="rb-auth">
@@ -52,11 +45,6 @@ function Layout({ children }: { children: ReactNode }) {
         <div className="rb-auth-branding-copy">
           <h2>Prepare for <span>JEE Main.</span></h2>
           <p>Practise past papers, review mistakes, and track your progress in one workspace.</p>
-          <ul>
-            {features.map(({ Icon, label }) => (
-              <li key={label}><Icon aria-hidden="true" size={18} />{label}</li>
-            ))}
-          </ul>
         </div>
       </aside>
       <section className="rb-auth-main" aria-label="Rankbit authentication">
