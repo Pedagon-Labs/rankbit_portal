@@ -307,6 +307,20 @@ export function createApp({
         : check(z.uuid(), req.query.attempt);
     res.json(await attempts.review(req.user._id, id, attemptId));
   });
+  app.get("/api/practice/questions/:id", async (req, res) => {
+    const id = check(identifier, req.params.id);
+    const solution = check(z.enum(["false", "true"]).optional(), req.query.solution);
+    const access = await currentAccess(db, req.user);
+    if (!access || access.expiry <= Date.now())
+      throw new HttpError(403, "An active trial or pass is required.");
+    if (solution === "true") {
+      res.json(await attempts.practiceReview(req.user._id, id));
+      return;
+    }
+    const doc = await db.collection("questions").findOne({ _id: id }, { projection: promptProjection });
+    if (!doc) throw new HttpError(404, "Question unavailable.");
+    res.json(publicQuestion(doc));
+  });
   app.get("/api/attempts", async (req, res) =>
     res.json(await attempts.list(req.user._id)),
   );

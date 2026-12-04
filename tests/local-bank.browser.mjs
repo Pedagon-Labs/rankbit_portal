@@ -167,8 +167,42 @@ try {
   assert.ok(
     await page.getByText(score + " / " + maximum, { exact: true }).isVisible(),
   );
-  await page.getByLabel("Outcome").selectOption("pending");
+  await page.getByRole("region", { name: "Question review" }).getByLabel("Outcome").selectOption("pending");
   await page.getByText("Answer key pending", { exact: true }).first().waitFor();
+  const overall = page.getByRole("article", { name: "Overall performance" });
+  assert.equal(Number(await overall.locator(".report-doughnut-total strong").textContent()), paper.questionIds.length);
+  const counts = await overall.locator(".report-chart-counts button").allTextContents();
+  assert.equal(counts.reduce((total, label) => total + Number(label.match(/\d+$/)?.[0]), 0), paper.questionIds.length);
+  const review = page.getByRole("region", { name: "Question review" });
+  await review.getByLabel("Outcome").selectOption("");
+  await review.getByRole("button", { name: /^Question 1,/ }).click();
+  await review.locator(".question-content").waitFor();
+  await review.getByRole("button", { name: "Next", exact: true }).click();
+  await review.locator(".question-content").waitFor();
+  const warmedNavigation = [];
+  for (const label of ["Previous", "Next", "Previous", "Next", "Previous"]) {
+    const elapsed = await review.getByRole("button", { name: label, exact: true }).evaluate(button =>
+      new Promise((resolve, reject) => {
+        const workspace = button.closest(".study-question");
+        const before = workspace.querySelector("h3").textContent;
+        const start = performance.now();
+        const observer = new MutationObserver(() => {
+          if (workspace.querySelector("h3").textContent !== before && workspace.querySelector(".question-content")) {
+            observer.disconnect();
+            clearTimeout(timeout);
+            resolve(performance.now() - start);
+          }
+        });
+        const timeout = setTimeout(() => {
+          observer.disconnect();
+          reject(new Error("Timed out waiting for cached question navigation"));
+        }, 3000);
+        observer.observe(workspace, { childList: true, subtree: true, characterData: true });
+        button.click();
+      }));
+    warmedNavigation.push(elapsed);
+  }
+  console.log("Local source-bank cached review navigation (ms): " + warmedNavigation.map(ms => ms.toFixed(1)).join(", "));
   await fit();
   console.log(
     "Local catalogue, inline equations, diagrams, response recovery, provisional scoring and review passed",
@@ -188,6 +222,7 @@ try {
   await heading("Test history").waitFor();
   const chapter = metadata.get(graded).chapter;
   await page.goto(url + "/practice?chapter=" + encodeURIComponent(chapter));
+  await button("Test mode").click();
   await page.getByLabel("Question count").fill("1");
   await button("Start practice").click();
   await page.locator(".question-panel .question-content").waitFor();
@@ -216,7 +251,7 @@ try {
   await page.goto(url + "/subscription");
   await button("Activate 24-hour trial").click();
   await page.getByRole("heading", {name: /^Trial.*left$/}).waitFor();
-  await heading("Seasonal Pass").waitFor();
+  await page.getByRole("radio", { name: "Seasonal Pass", exact: true }).waitFor();
   assert.equal(await button("Mock checkout").count(), 0);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(url + "/papers/" + paper.id);

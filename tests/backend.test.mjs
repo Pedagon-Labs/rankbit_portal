@@ -163,6 +163,9 @@ test(
         sourceId: "paper",
         mode: "exam",
       };
+      const practiceQuestion = "/api/practice/questions/normal";
+      assert.equal((await request(practiceQuestion, "GET", undefined, "")).status, 401);
+      assert.equal((await request(practiceQuestion)).status, 403);
       assert.equal(
         (await request("/api/attempts", "POST", config)).status,
         403,
@@ -173,9 +176,22 @@ test(
         (await request("/api/trial", "POST")).body.expiry,
         trial.body.expiry,
       );
+      const attemptsBeforeBrowsing = (await request("/api/attempts")).body.length;
+      const practicePrompt = await request(practiceQuestion);
+      assert.equal(practicePrompt.status, 200);
+      assert.equal(practicePrompt.cacheControl, "private, no-store");
+      for (const key of ["answer", "acceptedAnswers", "explanation", "explanationHtml"])
+        assert.equal(practicePrompt.body[key], undefined);
+      const practiceSolution = await request(practiceQuestion + "?solution=true");
+      assert.equal(practiceSolution.status, 200, JSON.stringify(practiceSolution.body));
+      assert.deepEqual(practiceSolution.body.acceptedAnswers, ["0", "3"]);
+      assert.match(practiceSolution.body.explanationHtml, /Answer explanation/);
+      assert.equal((await request("/api/attempts")).body.length, attemptsBeforeBrowsing);
       const exam = await request("/api/attempts", "POST", config);
       assert.equal(exam.status, 201);
       const id = exam.body.id;
+      assert.equal((await request(practiceQuestion + "?solution=true")).status, 403);
+      assert.equal((await request(practiceQuestion)).status, 200);
       const path = "/api/attempts/" + id;
       const publicPrompt = await request("/api/questions/normal");
       assert.equal(publicPrompt.status, 200);
@@ -267,6 +283,7 @@ test(
       await users.updateOne({ _id: pendingUser }, { $set: { trialExpires: new Date(1) } });
       assert.equal((await onboard({ name: "Edited name", studentClass: "dropper" })).body.subscription.expiry, 1);
       assert.equal((await request("/api/attempts", "POST", config, other)).status, 403);
+      assert.equal((await request(practiceQuestion + "?solution=true", "GET", undefined, other)).status, 403);
       assert.equal((await onboard({ name: "Existing student", studentClass: "dropper" }, token)).body.subscription.expiry, trial.body.expiry);
       assert.equal(
         (await request(path, "GET", undefined, other))
@@ -336,6 +353,20 @@ test(
       assert.equal(expired.body.finished, deadline);
       assert.equal(expired.body.responses.normal.value, undefined);
       assert.equal(expired.body.result.marks, 4);
+      const timedPractice = await request("/api/attempts", "POST", { ...config, mode: "practice", minutes: 5 });
+      assert.equal(timedPractice.status, 201);
+      assert.equal((await request(practiceQuestion + "?solution=true")).status, 403);
+      const timedPracticePath = "/api/attempts/" + timedPractice.body.id;
+      const reviewPath = "/api/questions/normal/review";
+      assert.equal((await request(reviewPath)).status, 403);
+      assert.equal((await request(reviewPath + "?attempt=" + id)).status, 403);
+      assert.equal((await request(reviewPath + "?attempt=" + timedPractice.body.id)).status, 403);
+      await request(timedPracticePath, "PATCH", { questionId: "normal", value: "0" });
+      await request(timedPracticePath, "PATCH", { questionId: "normal", check: true });
+      assert.equal((await request(reviewPath + "?attempt=" + timedPractice.body.id)).status, 200);
+      assert.equal((await request(practiceQuestion + "?solution=true")).status, 403);
+      assert.equal((await request(timedPracticePath)).body.finished, undefined);
+      await request(timedPracticePath + "/submit", "POST");
       const practice = await request("/api/attempts", "POST", {
         ...config,
         mode: "practice",

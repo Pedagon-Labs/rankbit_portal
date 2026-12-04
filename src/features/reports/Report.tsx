@@ -1,12 +1,11 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { Bookmark } from "lucide-react";
 import {
   Empty,
-  Head,
   dateLabel,
   duration,
-  PanelTitle,
 } from "../../components/ui";
 import {
   QuestionContent,
@@ -15,12 +14,16 @@ import {
   AnswerKey,
   Explanation,
 } from "../../components/assessment/QuestionContent";
-import { ReviewContent } from "../../components/assessment/ReviewContent";
+import { QuestionOptions } from "../../components/assessment/QuestionOptions";
+import { QuestionSkeleton } from "../../components/assessment/QuestionSkeleton";
 import { usePortal, useProfile } from "../../stores/portal";
-import { chapterOf, subjectOf, useChapters } from "../../hooks/data";
-import { subjects } from "../../types";
-import { groupPerformance, summarize, wasAnswered } from "../assessment/engine";
+import { chapterOf, subjectOf, useChapters, usePapers } from "../../hooks/data";
+import { subjects, type Attempt, type Result, type Subject } from "../../types";
+import { groupPerformance, summarize } from "../assessment/engine";
 import { canStudy } from "../subscriptions/access";
+import { loadReview } from "../../services/catalogue";
+import { OutcomeLegend, outcomeLabels, outcomes, outcomeSymbols, PerformanceChart } from "./PerformanceChart";
+import "../../styles/study.css";
 type Group = ReturnType<typeof groupPerformance>[number];
 export function PerformanceTable({
   groups,
@@ -72,262 +75,216 @@ export function PerformanceTable({
     <Empty>No mapped question activity yet.</Empty>
   );
 }
+
+
 export default function Report() {
   const { id } = useParams();
   const profile = useProfile()!;
-  const { data: chapters = [] } = useChapters();
-  const navigate = useNavigate();
-  const start = usePortal((s) => s.start);
-  const bookmark = usePortal((s) => s.bookmark);
-  const [status, setStatus] = useState("");
-  const [subject, setSubject] = useState("");
-  const [chapter, setChapter] = useState("");
-  const [limit, setLimit] = useState(8);
-  const attempt = profile.attempts.find((a) => a.id === id);
-  if (!attempt?.result)
-    return (
-      <Empty>
-        Report unavailable. <Link to="/history">See test history</Link>
-      </Empty>
-    );
-  const { rows, marks, maximum } = attempt.result;
-  const stats = summarize(rows);
-  const bonusMarks = rows.filter(row => row.outcome === "dropped").reduce((sum,row) => sum + row.marks, 0);
+  const attempt = profile.attempts.find(item => item.id === id);
+  return attempt?.result
+    ? <AssessmentReport key={attempt.id} attempt={attempt} result={attempt.result} />
+    : <Empty>Report unavailable. <Link to="/history">See test history</Link></Empty>;
+}
 
-  const getChapter = (id: string) => chapters.find((c) => c.id === id)?.name;
-  const subjectGroups = groupPerformance(rows, subjectOf);
-  const chapterGroups = groupPerformance(rows, (id) =>
-    getChapter(chapterOf(id) ?? ""),
-  );
-  const review = rows.filter(
-    (r) =>
-      (!status ||
-        (status === "marked"
-          ? attempt.responses[r.id]?.review
-          : status === "unattempted"
-            ? !wasAnswered(r)
-            : r.outcome === status)) &&
-      (!subject || subjectOf(r.id) === subject) &&
-      (!chapter || chapterOf(r.id) === chapter),
-  );
-  const byTime = [...rows].sort((a, b) => b.ms - a.ms);
-  const slowWrong = byTime.filter(
-    (r) => r.outcome === "incorrect" && r.ms >= 60000,
-  );
-  const jump = (id: string) => {
-    setStatus("");
-    setSubject("");
-    setChapter("");
-    setLimit(Math.max(8, rows.findIndex((row) => row.id === id) + 1));
-    requestAnimationFrame(() =>
-      document
-        .getElementById("review-" + id)
-        ?.scrollIntoView({ block: "start" }),
-    );
-  };
+function AssessmentReport({ attempt, result }: { attempt: Attempt; result: Result }) {
+  const profile = useProfile()!;
+  const { data: chapters = [] } = useChapters();
+  const { data: papers = [] } = usePapers();
+  const navigate = useNavigate();
+  const start = usePortal(s => s.start);
+  const bookmark = usePortal(s => s.bookmark);
+  const client = useQueryClient();
+  const [subject, setSubject] = useState<Subject | "">("");
+  const [chapter, setChapter] = useState("");
+  const [status, setStatus] = useState("");
+  const [selected, setSelected] = useState("");
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const workspace = useRef<HTMLElement>(null);
+  const questionHeading = useRef<HTMLHeadingElement>(null);
+  const { rows, marks, maximum } = result;
+  const numbers = new Map(attempt.config.ids.map((id, index) => [id, index + 1]));
+  const paper = attempt.config.source === "paper" ? papers.find(p => p.id === attempt.config.sourceId) : undefined;
+  const stats = summarize(rows);
+  const bonus = rows.filter(row => row.outcome === "dropped");
+  const chapterNames = new Map(chapters.map(c => [c.id, c.name]));
+  const groups = subjects.map(name => ({ name, rows: rows.filter(row => subjectOf(row.id) === name) }));
+  const review = rows.filter(row =>
+    (!subject || subject === subjectOf(row.id)) &&
+    (!chapter || chapter === chapterOf(row.id)) &&
+    (!status || (status === "marked" ? attempt.responses[row.id]?.review : row.outcome === status)));
+  const index = Math.max(0, review.findIndex(row => row.id === selected));
+  const current = review[index];
+  const previous = review[index - 1]?.id;
+  const next = review[index + 1]?.id;
+  const owner = profile.user.id;
+  const finishedAttempt = attempt.id;
+
+  useEffect(() => {
+    for (const id of [next, previous]) {
+      if (id) void client.prefetchQuery(reportQuestion(owner, finishedAttempt, id));
+    }
+  }, [client, owner, finishedAttempt, current?.id, next, previous]);
+
+  function filter(targetSubject: Subject | "", targetChapter = "", outcome = "", question = "", jump = false) {
+    setSubject(targetSubject);
+    setChapter(targetChapter);
+    setStatus(outcome);
+    setSelected(question);
+    if (jump) workspace.current?.focus();
+  }
+
   return (
-    <>
-      <Head
-        label="ASSESSMENT REPORT"
-        title={attempt.config.title}
-        description={"Completed " + dateLabel(attempt.finished!)}
-        action={
-          <button
-            className="button primary"
-            disabled={!canStudy(profile)}
-            onClick={async () => {const id=await start(attempt.config);if(id)navigate("/assessment/"+id);}}
-          >
-            Reattempt
-          </button>
-        }
-      />
-      {stats.pending > 0 && <p className="notice">Excluded pending questions: {stats.pending}. They do not affect marks, the maximum, or accuracy.</p>}
-      <div className="grid stats report-stats">
-        {[
-          ["Marks earned / maximum used", marks + " / " + maximum],
-          ["Bonus marks", bonusMarks > 0 ? "+" + bonusMarks : "0"],
-          ["Pending questions", stats.pending],
-          ["Correct", stats.correct],
-          ["Incorrect", stats.incorrect],
-          ["Unattempted", stats.unattempted],
-          ["Accuracy", stats.graded ? stats.accuracy + "%" : "—"],
-          ["Time taken", duration(stats.ms)],
-        ].map(([label, value]) => (
-          <div className="panel stat" key={label}>
-            <small>{label}</small>
-            <strong>{value}</strong>
-          </div>
-        ))}
-      </div>
-      <section className="panel">
-        <PanelTitle title="Subject performance" />
-        <PerformanceTable groups={subjectGroups} />
+    <div className="study-layout">
+      <header className="study-report-header">
+        <div><span className="eyebrow">Assessment report</span><h1>{attempt.config.title}</h1>
+          <p>{paper && <>{dateLabel(paper.date)} · Session {paper.session} · Shift {paper.shift} · </>}
+            Completed {dateLabel(attempt.finished!)}
+          </p>
+        </div>
+        <button className="button primary" disabled={!canStudy(profile)} onClick={async () => {
+          const id = await start(attempt.config);
+          if (id) navigate("/assessment/" + id);
+        }}>Reattempt</button>
+      </header>
+      <section aria-label="Performance overview" className="report-overview">
+        <div className="report-charts">
+          <PerformanceChart name="Overall performance" overall rows={rows} active={subject ? undefined : status}
+            select={outcome => filter("", "", outcome)} />
+          {groups.map(group => <PerformanceChart key={group.name} name={group.name} rows={group.rows}
+            active={subject === group.name && !chapter ? status : undefined}
+            select={outcome => filter(group.name, "", outcome)} />)}
+          <OutcomeLegend />
+        </div>
+        <div className="report-metrics">
+          {[
+            ["Total score", marks + " / " + maximum],
+            ["Accuracy", stats.graded ? stats.accuracy + "%" : "—"],
+            ["Total time", duration(stats.ms)],
+            ["Questions attempted", stats.attempted + " / " + rows.length],
+          ].map(([label, value]) => <div className="panel stat" key={label}><small>{label}</small><strong>{value}</strong></div>)}
+          {(bonus.length > 0 || stats.pending > 0) && <div className="notice report-note">
+            {bonus.length > 0 && <p>{bonus.reduce((sum, row) => sum + row.marks, 0)} bonus marks across {bonus.length} questions.</p>}
+            {stats.pending > 0 && <p>{stats.pending} ungraded questions are excluded from scoring and accuracy.</p>}
+          </div>}
+        </div>
       </section>
-      <section className="panel">
-        <PanelTitle title="Chapter analysis" />
-        <PerformanceTable groups={chapterGroups} chapter />
-      </section>
-      <section className="panel">
-        <PanelTitle title="Time analysis" />
+      <details className="panel study-disclosure">
+        <summary>Chapter-wise analysis</summary>
+        {groups.map(group => {
+          const summary = summarize(group.rows);
+          const chapterGroups = groupPerformance(group.rows, chapterOf);
+          return <details className="study-disclosure" name="report-chapters" key={group.name}>
+            <summary>{group.name} <small>{summary.marks} marks · {summary.attempted}/{group.rows.length} attempted · {duration(summary.ms)}</small></summary>
+            {chapterGroups.length ? <ul className="study-list">
+              {chapterGroups.map(g => <li key={g.name} className="panel">
+                <button className="text-button" onClick={() => filter(group.name, g.name, "", "", true)}>{chapterNames.get(g.name) ?? "Chapter unavailable"}</button>
+                <p>{g.marks} marks · {g.attempted} attempted · {g.correct} correct · {g.incorrect} incorrect · {g.graded ? g.accuracy + "% accuracy" : "No accuracy yet"} · {duration(g.ms)}</p>
+                <small>{g.incorrect ? "Review missed questions" : g.attempted ? "Keep practising" : "Try this chapter"}</small>
+              </li>)}
+            </ul> : <Empty>No mapped chapters in this attempt.</Empty>}
+          </details>;
+        })}
+      </details>
+      <details className="panel study-disclosure">
+        <summary>Time analysis</summary>
         <div className="grid two">
-          <div>
-            <h3>Subject distribution</h3>
-            {subjectGroups.map((g) => (
-              <div key={g.name} className="time-row">
-                <span>
-                  {g.name} · {duration(g.ms)}
-                </span>
-                <progress
-                  value={g.ms}
-                  max={stats.ms || 1}
-                  aria-label={g.name + " time"}
-                />
+          <div><h3>Subject distribution</h3>{groups.map(group => {
+            const time = summarize(group.rows).ms;
+            return <div className="time-row" key={group.name}>
+              {group.name} · {duration(time)}<progress value={time} max={stats.ms || 1} aria-label={group.name + " time"} />
+            </div>;
+          })}</div>
+          <div>{["Slowest questions", "Incorrect answers over one minute"].map((title, i) => {
+            const byTime = [...rows].sort((a,b) => b.ms-a.ms);
+            const timedRows = i ? byTime.filter(row => row.outcome === "incorrect" && row.ms >= 60000) : byTime.slice(0, 3);
+            return <div key={title}><h3>{title}</h3>{timedRows.length ? timedRows.map(row =>
+              <p key={row.id}><button className="text-button" onClick={() => filter("", "", "", row.id, true)}>
+                Question {numbers.get(row.id)}</button> · {duration(row.ms)}</p>) : <p>None in this attempt.</p>}</div>;
+          })}</div>
+        </div>
+      </details>
+      <section className="panel report-workspace" ref={workspace} tabIndex={-1} aria-labelledby="question-review-heading">
+        <div className="panel-title"><h2 id="question-review-heading">Question review</h2></div>
+        <button className="button secondary report-palette-toggle" aria-expanded={paletteOpen} aria-controls="report-palette"
+          onClick={() => setPaletteOpen(open => !open)}>Question palette · {review.length} matching</button>
+        <div className="report-review-grid">
+          <aside id="report-palette" className={"report-review-palette" + (paletteOpen ? " is-open" : "")}>
+            <div className="filters">
+              <label>Subject<select value={subject} onChange={event => filter(event.target.value as Subject | "", "", status)}>
+                <option value="">All subjects</option>{subjects.map(name => <option key={name}>{name}</option>)}
+              </select></label>
+              <label>Outcome<select value={status} onChange={event => filter(subject, chapter, event.target.value)}>
+                <option value="">All questions</option>{outcomes.map(outcome => <option key={outcome} value={outcome}>{outcomeLabels[outcome]}</option>)}
+                <option value="marked">Marked for review</option>
+              </select></label>
+              <label>Chapter<select value={chapter} onChange={event => filter(subject, event.target.value, status)}>
+                <option value="">All chapters</option>{chapters.filter(c => (!subject || subject === c.subject) &&
+                  rows.some(row => chapterOf(row.id) === c.id)).map(c => <option value={c.id} key={c.id}>{c.name}</option>)}
+              </select></label>
+            </div>
+            <div className="report-question-grid">{review.map(row => <button key={row.id}
+              className={"study-outcome " + row.outcome} aria-current={current?.id === row.id ? "step" : undefined}
+              aria-label={"Question " + numbers.get(row.id) + ", " + outcomeLabels[row.outcome]}
+              onClick={() => {
+                setSelected(row.id);
+                setPaletteOpen(false);
+                requestAnimationFrame(() => questionHeading.current?.focus());
+              }}>
+              {numbers.get(row.id)} <span aria-hidden="true">{outcomeSymbols[row.outcome]}</span>
+            </button>)}</div>
+            <OutcomeLegend />
+          </aside>
+          {current ? <div className="study-question">
+            <div className="row between wrap"><h3 tabIndex={-1} ref={questionHeading}>Question {numbers.get(current.id)}</h3>
+              <div className="row">
+                <span className={"study-outcome " + current.outcome}>{outcomeLabels[current.outcome]}</span>
+                <button className="icon-button" aria-label="Bookmark question" aria-pressed={profile.bookmarks.includes(current.id)}
+                  onClick={() => bookmark(current.id)}><Bookmark size={19} /></button>
               </div>
-            ))}
-          </div>
-          <div>
-            <h3>Slowest questions</h3>
-            {byTime.slice(0, 3).map((r) => (
-              <p key={r.id}>
-                <button className="text-button" onClick={() => jump(r.id)}>
-                  Question {attempt.config.ids.indexOf(r.id) + 1}
-                </button>{" "}
-                · {duration(r.ms)}
-              </p>
-            ))}
-            <h3>Incorrect answers over one minute</h3>
-            {slowWrong.length ? (
-              slowWrong.map((r) => (
-                <p key={r.id}>
-                  <button className="text-button" onClick={() => jump(r.id)}>
-                    Question {attempt.config.ids.indexOf(r.id) + 1}
-                  </button>{" "}
-                  · {duration(r.ms)}
-                </p>
-              ))
-            ) : (
-              <p>None in this attempt.</p>
-            )}
-          </div>
+            </div>
+            <ReportQuestion owner={owner} attempt={attempt} row={current} chapterNames={chapterNames} />
+            <nav className="row between" aria-label="Review navigation">
+              <button className="button secondary" disabled={!previous} onClick={() => previous && setSelected(previous)}>Previous</button>
+              <button className="button secondary" disabled={!next} onClick={() => next && setSelected(next)}>Next</button>
+            </nav>
+          </div> : <Empty>No questions match your filters.</Empty>}
         </div>
       </section>
-      <section className="panel">
-        <PanelTitle title="Question review" />
-        <div className="filters">
-          <label>
-            Outcome
-            <select value={status} onChange={(e) => setStatus(e.target.value)}>
-              <option value="">All questions</option>
-              <option value="correct">Correct</option>
-              <option value="incorrect">Incorrect</option>
-              <option value="unattempted">Unattempted</option>
-              <option value="pending">Ungraded</option>
-              <option value="dropped">Dropped</option>
-              <option value="marked">Marked for review</option>
-            </select>
-          </label>
-          <label>
-            Subject
-            <select
-              value={subject}
-              onChange={(e) => {
-                setSubject(e.target.value);
-                setChapter("");
-              }}
-            >
-              <option value="">All subjects</option>
-              {subjects.map((s) => (
-                <option key={s}>{s}</option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Chapter
-            <select
-              value={chapter}
-              onChange={(e) => setChapter(e.target.value)}
-            >
-              <option value="">All chapters</option>
-              {chapters
-                .filter((c) => !subject || c.subject === subject)
-                .map((c) => (
-                  <option value={c.id} key={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-            </select>
-          </label>
-        </div>
-        {!review.length && <Empty>No questions match your filters.</Empty>}
-        {review.slice(0, limit).map((r) => (
-          <article id={"review-" + r.id} className="review-card" key={r.id}>
-            <ReviewContent id={r.id} attempt={attempt.id}>
-            {(q) => (<>
-                <div className="row between">
-                  <div>
-                    <span className="eyebrow">
-                      {q.subject} ·{" "}
-                      {getChapter(q.chapter ?? "") ?? "Chapter unavailable"}
-                    </span>
-                    <h3>Question {attempt.config.ids.indexOf(r.id) + 1}</h3>
-                  </div>
-                  <div className="row">
-                    <span className={"tag " + r.outcome}>
-                      {r.outcome === "dropped" ? "Dropped · +" + r.marks : r.outcome === "pending" ? "Ungraded" : r.outcome}
-                    </span>
-                    <button
-                      className={
-                        "icon-button " +
-                        (profile.bookmarks.includes(r.id) ? "selected" : "")
-                      }
-                      aria-label="Bookmark question"
-                      aria-pressed={profile.bookmarks.includes(r.id)}
-                      onClick={() => bookmark(r.id)}
-                    >
-                      <Bookmark size={19} />
-                    </button>
-                  </div>
-                </div>
-                <QuestionContent question={q} />
-                {q.options && (
-                  <ol type="A">
-                    {q.options.map((option, index) => (
-                      <li key={index}>
-                        <RichContent html={option} />
-                      </li>
-                    ))}
-                  </ol>
-                )}
-                <p>
-                  <strong>Your answer</strong>{" "}
-                  {answerLabel(q, attempt.responses[r.id]?.value)} ·{" "}
-                  <strong>{r.acceptedAnswersUsed || r.outcome === "pending" || r.outcome === "dropped" ? "Answer used for scoring" : "Current answer key"}</strong>{" "}
-                  {r.outcome === "pending" ? <span>Answer key pending</span> :
-                    r.outcome === "dropped" ? <span>Dropped by NTA</span> :
-                    r.acceptedAnswersUsed ? <span>{r.acceptedAnswersUsed.map(key => answerLabel(q,key)).join(" or ")}</span> :
-                    <AnswerKey question={q} />}
-                </p>
-                <p>
-                  {r.marks > 0 ? "+" : ""}
-                  {r.marks} marks · {duration(r.ms)}
-                </p>
-                <div className="notice">
-                  <Explanation question={q} />
-                </div>
-              </>
-            )}
-            </ReviewContent>
-          </article>
-        ))}
-        {review.length > limit && (
-          <button
-            className="button secondary"
-            onClick={() => setLimit((value) => value + 8)}
-          >
-            Show more questions ({review.length - limit} remaining)
-          </button>
-        )}
-      </section>
-    </>
+    </div>
   );
+}
+
+const reportQuestion = (owner: string, attempt: string, id: string) => ({
+  queryKey: ["report-question", owner, attempt, id],
+  queryFn: () => loadReview(id, attempt),
+  staleTime: 60_000,
+  gcTime: 120_000,
+});
+
+function ReportQuestion({ owner, attempt, row, chapterNames }: {
+  owner: string; attempt: Attempt; row: Result["rows"][number]; chapterNames: Map<string, string>;
+}) {
+  const query = useQuery(reportQuestion(owner, attempt.id, row.id));
+  const q = query.data;
+  const submitted = attempt.responses[row.id]?.value;
+  if (!q) return query.isError
+    ? <p role="alert">Could not load this question. <button className="text-button" onClick={() => void query.refetch()}>Retry</button></p>
+    : <QuestionSkeleton />;
+  const ungraded = row.outcome === "pending" || row.outcome === "dropped";
+  const accepted = row.acceptedAnswersUsed ?? q.acceptedAnswers ?? (q.answer ? [q.answer] : []);
+  return <>
+    <p className="eyebrow">{q.subject} · {chapterNames.get(q.chapter ?? "") ?? "Chapter unavailable"}</p>
+    <QuestionContent question={q} />
+    <QuestionOptions question={q} value={submitted} accepted={ungraded ? undefined : accepted} incorrect={row.outcome === "incorrect"} />
+    <dl className="study-answer-summary">
+      <div><dt>Your answer</dt><dd>{answerLabel(q, submitted)}</dd></div>
+      <div><dt>{row.outcome === "pending" ? "Grading status" : "Accepted answer"}</dt><dd>
+        {row.outcome === "pending" ? "Answer key pending" : row.outcome === "dropped" ? "Dropped by NTA" :
+          accepted.length ? accepted.map(key => answerLabel(q, key)).join(" or ") : "Answer key unavailable"}
+      </dd></div>
+      <div><dt>Marks</dt><dd>{row.outcome === "pending" ? "Ungraded" : (row.marks > 0 ? "+" : "") + row.marks}</dd></div>
+      <div><dt>Time spent</dt><dd>{duration(row.ms)}</dd></div>
+    </dl>
+    <section className="study-explanation"><h4>Explanation</h4><Explanation question={q} /></section>
+  </>;
 }

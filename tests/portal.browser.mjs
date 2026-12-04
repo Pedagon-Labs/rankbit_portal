@@ -73,6 +73,39 @@ try {
     await button("Confirm submission").click();
     await heading("Question review").waitFor();
     assert.ok(await page.getByText("8 / 36", { exact: true }).isVisible());
+    const overall = page.getByRole("article", { name: "Overall performance" });
+    assert.equal(await overall.locator(".report-doughnut-total strong").textContent(), "9");
+    const reviewPanel = page.getByRole("region", { name: "Question review" });
+    if (width === 1440) await overall.locator(".recharts-sector").first().click();
+    else await overall.getByRole("button", { name: /^correct /i }).click();
+    if (width <= 900) await page.getByRole("button", { name: /^Question palette/ }).click();
+    assert.equal(await reviewPanel.getByLabel("Outcome").inputValue(), "correct");
+    assert.equal(await reviewPanel.locator(".study-question").count(), 1);
+    await reviewPanel.getByLabel("Outcome").selectOption("");
+    const firstQuestion = reviewPanel.locator(".study-question h3");
+    const started = performance.now();
+    await reviewPanel.getByRole("button", { name: "Next", exact: true }).click();
+    await firstQuestion.filter({ hasText: "Question 2" }).waitFor();
+    await reviewPanel.locator(".question-content").waitFor();
+    const elapsed = performance.now() - started;
+    await reviewPanel.getByRole("button", { name: "Previous", exact: true }).click();
+    await firstQuestion.filter({ hasText: "Question 1" }).waitFor();
+    await page.getByText("Chapter-wise analysis", { exact: true }).click();
+    const chapterAnalysis = page.locator("details").filter({ has: page.getByText("Chapter-wise analysis", { exact: true }) }).first();
+    for (const subject of ["Physics", "Chemistry", "Mathematics"]) {
+      await chapterAnalysis.locator("summary").filter({ hasText: new RegExp("^" + subject) }).click();
+      await chapterAnalysis.locator("details[open] .study-list").waitFor();
+      await chapterAnalysis.locator("details[open] .study-list button").first().click();
+      if (width <= 900 && !(await reviewPanel.getByLabel("Chapter").isVisible()))
+        await reviewPanel.getByRole("button", { name: /^Question palette/ }).click();
+      assert.equal(await reviewPanel.getByLabel("Subject").inputValue(), subject);
+      assert.notEqual(await reviewPanel.getByLabel("Chapter").inputValue(), "");
+    }
+    await page.getByText("Chapter-wise analysis", { exact: true }).click();
+    await page.locator(".study-report-header").scrollIntoViewIfNeeded();
+    if (process.env.RANKBIT_SCREENSHOTS)
+      await page.screenshot({ path: process.env.RANKBIT_SCREENSHOTS + "/report-" + width + ".png", fullPage: true });
+    console.log(width + "px report navigation: " + elapsed.toFixed(1) + "ms (pointer action through rendered content)");
     await button("Bookmark question").first().click();
     await assertFits();
     await button("Reattempt").click();
@@ -108,8 +141,29 @@ try {
       await page.locator("main h1").waitFor();
       await assertFits();
     }
+    await page.goto(url + "/practice?chapter=0-0");
+    assert.equal(new URL(page.url()).pathname, "/practice");
+    await page.getByRole("button", { name: /^Question 1\b/ }).click();
+    await page.locator(".question-content").waitFor();
+    assert.equal(await page.getByText("Answer and explanation", { exact: true }).count(), 0);
+    await button("Show answer & explanation").click();
+    await heading("Answer and explanation").waitFor();
+    await assertFits();
+    if (process.env.RANKBIT_SCREENSHOTS)
+      await page.screenshot({ path: process.env.RANKBIT_SCREENSHOTS + "/practice-" + width + ".png", fullPage: true });
+    await page.goto(url + "/custom");
+    await heading("Test configuration").waitFor();
+    if (width === 1440) {
+      const chapters = page.locator(".custom-builder-layout .chapter-pills");
+      await chapters.evaluate(node => { node.scrollTop = node.scrollHeight; });
+      assert.equal(await page.locator(".builder").evaluate(node => getComputedStyle(node).position), "sticky");
+      assert.ok(await button("Start custom test").isVisible());
+    }
+    if (process.env.RANKBIT_SCREENSHOTS)
+      await page.screenshot({ path: process.env.RANKBIT_SCREENSHOTS + "/custom-" + width + ".png", fullPage: true });
     if (width === 1440) {
       await page.goto(url + "/practice?chapter=0-0");
+      await button("Test mode").click();
       await button("Start practice").click();
       await heading("Question 1").waitFor();
       await page.getByRole("radio").nth(0).check();

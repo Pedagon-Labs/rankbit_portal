@@ -13,8 +13,30 @@ import {
   wasAnswered,
 } from "../assessment/engine";
 import { canStudy } from "../subscriptions/access";
+import { PracticeBank } from "./PracticeBank";
+import "../../styles/study.css";
 export const subjectIcons = [Atom, FlaskConical, FunctionSquare];
 export default function Practice({ custom = false }: { custom?: boolean }) {
+  const [params, setParams] = useSearchParams();
+  if (custom) return <TestBuilder custom />;
+  const test = params.get("mode") === "test";
+  function setMode(testMode: boolean) {
+    const next = new URLSearchParams(params);
+    if (testMode) next.set("mode", "test");
+    else next.delete("mode");
+    setParams(next);
+  }
+  return <>
+    <Head label="Study" title="Chapter-wise practice" />
+    <div className="tabs study-mode" aria-label="Chapter-wise mode">
+      <button aria-pressed={!test} onClick={() => setMode(false)}>Practice mode</button>
+      <button aria-pressed={test} onClick={() => setMode(true)}>Test mode</button>
+    </div>
+    {test ? <TestBuilder /> : <PracticeBank />}
+  </>;
+}
+
+function TestBuilder({ custom = false }: { custom?: boolean }) {
   const [params, setParams] = useSearchParams();
   const chapterParam = params.get("chapter") ?? "";
   const { data: chapters, isPending: loadingChapters } = useChapters();
@@ -119,7 +141,7 @@ export default function Practice({ custom = false }: { custom?: boolean }) {
   };
   return (
     <>
-      <Head
+      {custom && <Head
         label="STUDY"
         title={custom ? "Custom tests" : "Chapter-wise practice"}
         description={
@@ -127,7 +149,7 @@ export default function Practice({ custom = false }: { custom?: boolean }) {
             ? "Assemble an assessment from the questions you want to work on."
             : "Build confidence one chapter at a time."
         }
-      />
+      />}
       {!custom && (
         <div className="tabs">
           {subjects.map((s, i) => {
@@ -136,7 +158,7 @@ export default function Practice({ custom = false }: { custom?: boolean }) {
               <button
                 key={s}
                 aria-pressed={s === subject}
-                onClick={() => setParams({ subject: s })}
+                onClick={() => setParams({ subject: s, mode: "test" })}
               >
                 <Icon size={17} />
                 {s}
@@ -145,8 +167,8 @@ export default function Practice({ custom = false }: { custom?: boolean }) {
           })}
         </div>
       )}
-      <div className="split">
-        <section className="panel">
+      <div className={"split" + (custom ? " custom-builder-layout" : "")}>
+        <section className="panel builder-chapters">
           <PanelTitle
             title={custom ? "Choose your subjects and chapters" : "Chapters"}
           />
@@ -191,7 +213,7 @@ export default function Practice({ custom = false }: { custom?: boolean }) {
                       if (custom) {
                         setChapters((ids) => selected ? ids.filter((id) => id !== c.id) : [...ids, c.id]);
                       } else {
-                        setParams(selected ? { subject } : { chapter: c.id });
+                        setParams(selected ? { subject, mode: "test" } : { chapter: c.id, mode: "test" });
                       }
                     }}
                   >
@@ -318,6 +340,7 @@ export default function Practice({ custom = false }: { custom?: boolean }) {
               />
             </label>
           )}
+          <div className="builder-actions">
           <div className="notice" aria-live="polite">
             {pool.length} eligible · {count} selected ·{" "}
             {timed ? minutes + " min" : "Untimed"}
@@ -336,6 +359,7 @@ export default function Practice({ custom = false }: { custom?: boolean }) {
           >
             {custom ? "Start custom test" : "Start practice"}
           </button>
+          </div>
         </section>
       </div>
     </>

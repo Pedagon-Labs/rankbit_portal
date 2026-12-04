@@ -111,6 +111,27 @@ export function attemptService(db) {
     for (const doc of docs)
       await mutate(owner, doc._id, (a) => complete(a, now()));
   }
+  async function checkReviewAvailability(owner, id, checkedPracticeId) {
+    const active = await attempts.findOne(
+      {
+        owner,
+        "attempt.finished": { $exists: false },
+        "attempt.deadline": { $gt: now() },
+        ...(checkedPracticeId && {
+          $nor: [{ _id: checkedPracticeId, "attempt.config.mode": "practice" }],
+        }),
+        "attempt.config.ids": id,
+      },
+      { projection: { _id: 1 } },
+    );
+    if (active)
+      throw new HttpError(403, "Submit the timed assessment before reviewing this question.");
+  }
+  async function questionReview(id) {
+    const doc = await questions.findOne({ _id: id });
+    if (!doc) throw new HttpError(404, "Question unavailable.");
+    return reviewed(doc);
+  }
   function validResponse(doc, value, config) {
     if (value === null) return undefined;
     if (!doc) throw new HttpError(400, "Question unavailable.");
@@ -268,23 +289,20 @@ export function attemptService(db) {
     async submit(owner, id) {
       return publicAttempt(await mutate(owner, id, (a) => complete(a, now())));
     },
+    async practiceReview(owner, id) {
+      await checkReviewAvailability(owner, id);
+      const question = await questionReview(id);
+      if (question.gradingPending) {
+        const { explanationHtml, ...prompt } = question;
+        return { ...prompt, answer: "", acceptedAnswers: [] };
+      }
+      return question;
+    },
     async review(owner, id, attemptId) {
       await finalizeExpired(owner);
-      const active = await attempts.findOne(
-        {
-          owner,
-          "attempt.finished": { $exists: false },
-          "attempt.deadline": { $gt: now() },
-          "attempt.config.mode": "exam",
-          "attempt.config.ids": id,
-        },
-        { projection: { _id: 1 } },
-      );
-      if (active)
-        throw new HttpError(
-          403,
-          "Submit the timed assessment before reviewing this question.",
-        );
+      // The explicit attempt may use its existing check-answer workflow below.
+      // Archived reviews and every other attempt remain subject to the lock.
+      await checkReviewAvailability(owner, id, attemptId);
       const condition = { owner, "attempt.config.ids": id };
       const doc = attemptId
         ? await attempts.findOne({ ...condition, _id: attemptId })
@@ -304,9 +322,7 @@ export function attemptService(db) {
           403,
           "Submit the assessment or check your practice answer first.",
         );
-      const q = await questions.findOne({ _id: id });
-      if (!q) throw new HttpError(404, "Question unavailable.");
-      const result = reviewed(q);
+      const result = await questionReview(id);
       const archived = a.result?.rows.find(
         (row) => row.id === id,
       )?.acceptedAnswersUsed;

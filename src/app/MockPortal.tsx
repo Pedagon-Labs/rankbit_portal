@@ -34,7 +34,7 @@ const client = new QueryClient({
 });
 usePortal.subscribe((state, previous) => {
   if (state.active === previous.active) return;
-  for (const queryKey of [["assessment-question"], ["question"], ["review"]])
+  for (const queryKey of [["assessment-question"], ["question"], ["review"], ["report-question"], ["practice-question"]])
     client.removeQueries({ queryKey });
 });
 function Protected() {
