@@ -18,9 +18,11 @@ import {
   usePortal,
   useProfile,
   move,
+  openTimedAttempt,
   retryAttemptSave,
   saveResponse,
   submit,
+  submitOnPageExit,
 } from "../../stores/portal";
 import { subjects, type Attempt, type Response } from "../../types";
 import {
@@ -53,7 +55,7 @@ export default function Exam() {
   const profile = useProfile();
   const attempt = profile?.attempts.find((a) => a.id === id);
   return profile && attempt ? (
-    <Workspace key={profile.user.id + ":" + attempt.id} attempt={attempt} />
+    <AttemptEntry key={profile.user.id + ":" + attempt.id} attempt={attempt} />
   ) : (
     <main className="loading">
       <Empty>
@@ -62,9 +64,39 @@ export default function Exam() {
     </main>
   );
 }
-function Workspace({ attempt: a }: { attempt: Attempt }) {
+function AttemptEntry({ attempt }: { attempt: Attempt }) {
+  const [visit] = useState(() => crypto.randomUUID());
+  const [ready, setReady] = useState(typeof attempt.deadline !== "number");
+  const [failed, setFailed] = useState(false);
   const navigate = useNavigate();
   const client = useQueryClient();
+  const owner = useProfile()!.user.id;
+  const previous = useRef<Promise<void> | undefined>(undefined);
+  const id = attempt.id;
+  function open() {
+    setFailed(false);
+    previous.current ??= openTimedAttempt(id, visit);
+    void previous.current.then(() => setReady(true), () => {
+      previous.current = undefined;
+      setFailed(true);
+    });
+  }
+  useEffect(() => {
+    if (attempt.finished !== undefined) {
+      client.removeQueries({ queryKey: ["assessment-question", owner, id] });
+      navigate("/reports/" + id, { replace: true });
+    } else if (!ready && !failed) open();
+  }, [attempt.finished, client, id, navigate, owner, ready, failed]);
+  if (attempt.finished !== undefined || !ready)
+    return <main className="loading">
+      {failed ? <p role="alert">Could not open this assessment. <button className="text-button" onClick={open}>Retry</button></p>
+        : <p role="status">Opening assessment…</p>}
+    </main>;
+  return <Workspace attempt={attempt} />;
+}
+
+function Workspace({ attempt: a }: { attempt: Attempt }) {
+  const navigate = useNavigate();
   const profile = useProfile()!;
   const bookmark = usePortal((s) => s.bookmark);
   const setTheme = usePortal((s) => s.setTheme);
@@ -77,6 +109,7 @@ function Workspace({ attempt: a }: { attempt: Attempt }) {
   const [draft, setDraft] = useState<{ id: string; value: string }>();
   const localNow = useNow(500);
   const now = usingApi ? apiNow() : localNow;
+  const timed = typeof a.deadline === "number";
   const allowExit = useRef(false);
   const blocker = useBlocker(
     ({ currentLocation, nextLocation }) =>
@@ -96,17 +129,25 @@ function Workspace({ attempt: a }: { attempt: Attempt }) {
         );
     const onVisibility = () => update(!document.hidden);
     const onHide = () => update(false);
+    const onPageExit = () => {
+      onHide();
+      if (timed && !allowExit.current) submitOnPageExit(a.id);
+    };
     onVisibility();
     document.addEventListener("visibilitychange", onVisibility);
-    window.addEventListener("pagehide", onHide);
-    window.addEventListener("pageshow", onVisibility);
+    window.addEventListener("pagehide", onPageExit);
+    function onPageShow(event: PageTransitionEvent) {
+      if (timed && event.persisted) void complete();
+      else onVisibility();
+    }
+    window.addEventListener("pageshow", onPageShow);
     return () => {
       document.removeEventListener("visibilitychange", onVisibility);
-      window.removeEventListener("pagehide", onHide);
-      window.removeEventListener("pageshow", onVisibility);
+      window.removeEventListener("pagehide", onPageExit);
+      window.removeEventListener("pageshow", onPageShow);
       onHide();
     };
-  }, [a.id]);
+  }, [a.id, timed]);
   function closeDialog() {
     if (blocker.state === "blocked") blocker.reset();
     setDialog(undefined);
@@ -157,13 +198,8 @@ function Workspace({ attempt: a }: { attempt: Attempt }) {
     }
   }
   useEffect(() => {
-    if (a.finished !== undefined) {
-      client.removeQueries({ queryKey: ["assessment-question", profile.user.id, a.id] });
-      navigate("/reports/" + a.id, { replace: true });
-      return;
-    }
     if (expired(a, now) && !submitting && !submissionError) void complete(true);
-  }, [a, now, navigate, client, profile.user.id]);
+  }, [a, now, submitting, submissionError]);
   useEffect(() => {
     if (a.finished !== undefined) return;
     const warn = (e: BeforeUnloadEvent) => {
@@ -540,7 +576,7 @@ function Workspace({ attempt: a }: { attempt: Attempt }) {
         title={dialog === "leave" ? "Exit assessment?" : "Submit assessment?"}
         description={
           dialog === "leave"
-            ? "Your saved responses will be available in Test history. A timed assessment keeps running."
+            ? timed ? "Leaving submits your answers and ends this timed assessment." : "Your saved responses will be available in Test history."
             : "Confirm when you’re ready to see your result."
         }
       >
@@ -585,13 +621,13 @@ function Workspace({ attempt: a }: { attempt: Attempt }) {
           <button
             className="button primary"
             disabled={submitting}
-            onClick={() => (dialog === "leave" ? exit() : void complete())}
+            onClick={() => (dialog === "leave" && !timed ? exit() : void complete())}
           >
-            {dialog === "leave"
-              ? "Exit to history"
-              : submitting
+            {submitting
                 ? "Submitting…"
-                : "Confirm submission"}
+                : dialog === "leave"
+                  ? timed ? "Submit and exit" : "Exit to history"
+                  : "Confirm submission"}
           </button>
         </div>
       </Modal>

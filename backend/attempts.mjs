@@ -16,7 +16,7 @@ export class HttpError extends Error {
 }
 const noAttempt = () => new HttpError(404, "Assessment unavailable.");
 export const publicAttempt = (attempt) => {
-  const { deadline, result, config, ...base } = attempt;
+  const { deadline, result, config, workspaceVisit: _workspaceVisit, ...base } = attempt;
   const { minutes, ...configuration } = config;
   return {
     ...base,
@@ -211,13 +211,14 @@ export function attemptService(db) {
         };
       }
       const a = createAttempt(config, randomUUID(), at);
+      if (typeof a.deadline === "number") a.workspaceVisit = null;
       await attempts.insertOne({
         _id: a.id,
         owner: user._id,
         version: 0,
         attempt: a,
       });
-      return a;
+      return publicAttempt(a);
     },
     async list(owner) {
       await finalizeExpired(owner);
@@ -237,6 +238,17 @@ export function attemptService(db) {
           await mutate(owner, id, (a) => complete(a, now())),
         );
       return publicAttempt(doc.attempt);
+    },
+    async open(owner, id, visit) {
+      return publicAttempt(await mutate(owner, id, (attempt) => {
+        if (attempt.finished !== undefined || typeof attempt.deadline !== "number")
+          return attempt;
+        const at = now();
+        if (at >= attempt.deadline || (attempt.workspaceVisit !== null && attempt.workspaceVisit !== visit))
+          return complete(attempt, at);
+        if (attempt.workspaceVisit === visit) return attempt;
+        return { ...attempt, workspaceVisit: visit };
+      }));
     },
     async prompts(owner, id, ids) {
       const doc = await attempts.findOne(owned(owner, id), {

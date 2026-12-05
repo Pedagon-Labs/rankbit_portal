@@ -332,6 +332,10 @@ export function createApp({
   app.get("/api/attempts/:id", async (req, res) =>
     res.json(await attempts.get(req.user._id, check(z.uuid(), req.params.id))),
   );
+  app.post("/api/attempts/:id/open", async (req, res) => {
+    const { visit } = check(z.strictObject({ visit: z.uuid() }), req.body);
+    res.json(await attempts.open(req.user._id, check(z.uuid(), req.params.id), visit));
+  });
   app.get("/api/attempts/:id/questions", async (req, res) => {
     const ids = check(z.string().transform((value) => value.split(","))
       .pipe(z.array(identifier).min(1).max(2)), req.query.ids);

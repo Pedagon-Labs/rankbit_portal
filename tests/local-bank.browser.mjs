@@ -144,7 +144,8 @@ try {
   await go(pending);
   await page.getByRole("checkbox").nth(0).check();
   await page.getByRole("checkbox").nth(1).check();
-  await page.reload();
+  await go(graded);
+  await go(pending);
   await page.getByRole("checkbox").nth(1).waitFor();
   assert.ok(await page.getByRole("checkbox").nth(0).isChecked());
   assert.ok(await page.getByRole("checkbox").nth(1).isChecked());

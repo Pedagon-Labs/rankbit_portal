@@ -366,6 +366,33 @@ export function retryAttemptSave(id: string) {
 export function retrySaves() {
   for (const id of queues.keys()) retryAttemptSave(id);
 }
+export async function openTimedAttempt(id: string, visit: string) {
+  const p = profile();
+  const attempt = p?.attempts.find(a => a.id === id);
+  if (!p || !attempt || attempt.finished !== undefined) return;
+  if (!usingApi) {
+    if (attempt.workspaceVisit && attempt.workspaceVisit !== visit) await submit(id);
+    else usePortal.getState().updateAttempt(id, a => ({ ...a, workspaceVisit: visit }));
+    return;
+  }
+  await flushAttempt(id);
+  if (profile()?.user.id !== p.user.id) return;
+  const opened = await api<Attempt>("/api/attempts/" + id + "/open", "POST", { visit });
+  edit(current => ({
+    ...current,
+    attempts: current.attempts.map(a => a.id === id ? opened : a),
+  }), p.user.id);
+}
+
+export function submitOnPageExit(id: string) {
+  if (!usingApi) {
+    void submit(id).catch(() => undefined);
+    return;
+  }
+  if (submissions.has(id) || queues.get(id)?.items.length) return;
+  void api<Attempt>("/api/attempts/" + id + "/submit", "POST", undefined, { keepalive: true })
+    .catch(() => undefined);
+}
 export function move(id: string, n: number) {
   const a = profile()?.attempts.find((a) => a.id === id);
   if (!a || a.index === n || submissions.has(id)) return;

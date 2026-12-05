@@ -27,7 +27,7 @@ export async function api<T>(
   path: string,
   method = "GET",
   body?: unknown,
-  options?: Pick<RequestInit, "priority" | "signal">,
+  options?: Pick<RequestInit, "priority" | "signal" | "keepalive">,
 ): Promise<T> {
   const identity = session;
   const ensureIdentity = () => {
@@ -47,6 +47,7 @@ export async function api<T>(
       ...(body !== undefined && { "Content-Type": "application/json" }),
     },
     priority: options?.priority,
+    keepalive: options?.keepalive,
     signal: options?.signal && typeof AbortSignal.any === "function"
       ? AbortSignal.any([options.signal, timeout])
       : timeout,

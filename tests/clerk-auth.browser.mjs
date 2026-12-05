@@ -112,15 +112,12 @@ try {
   await page.getByText("Clerk QA question clerk-qa-b", { exact: true }).waitFor();
   await action("Previous").click();
   await page.getByText("Saved", { exact: true }).waitFor();
-  await page.reload();
-  await choice.waitFor();
   assert.ok(await choice.isChecked());
-  await action("Submit test").click();
-  await action("Confirm submission").click();
+  await page.reload();
   await page.waitForURL("**/reports/" + attempt.id);
   const result = await call("/attempts/" + attempt.id);
   assert.equal(result.result.rows.find((row) => row.id === questions[0].id).outcome, "correct");
-  console.log("Batch prefetch, trial idempotence, answer refresh and final grading passed");
+  console.log("Batch prefetch, trial idempotence, submission on refresh and final grading passed");
 
   await page.goto(site + "/settings");
   await action("Manage sign-in and sessions").click();

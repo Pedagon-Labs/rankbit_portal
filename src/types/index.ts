@@ -88,6 +88,7 @@ export type Attempt = {
   index: number;
   entered: number;
   paused?: boolean;
+  workspaceVisit?: string | null;
   responses: Record<string, Response>;
   result?: Result;
 };

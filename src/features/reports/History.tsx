@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { dateLabel, Empty, Head } from "../../components/ui";
 import { rangeMatch, subjectOf } from "../../hooks/data";
-import { usePortal, useProfile } from "../../stores/portal";
+import { submit, usePortal, useProfile } from "../../stores/portal";
 import { subjects, type Attempt } from "../../types";
 import { summarize } from "../assessment/engine";
 import { canStudy } from "../subscriptions/access";
@@ -16,6 +16,20 @@ export function AttemptList({
   const profile = useProfile()!;
   const navigate = useNavigate();
   const start = usePortal((s) => s.start);
+  const [submitting, setSubmitting] = useState<string>();
+  const [failed, setFailed] = useState<string>();
+  async function finish(id: string) {
+    setSubmitting(id);
+    setFailed(undefined);
+    try {
+      await submit(id);
+      navigate("/reports/" + id);
+    } catch {
+      setFailed(id);
+    } finally {
+      setSubmitting(undefined);
+    }
+  }
   if (!list.length) return <Empty>No assessments to show.</Empty>;
   return (
     <div className="table-scroll">
@@ -61,6 +75,10 @@ export function AttemptList({
                 <div className="row wrap">
                   {a.finished ? (
                     <Link to={"/reports/" + a.id}>View report</Link>
+                  ) : typeof a.deadline === "number" ? (
+                    <button className="text-button" disabled={Boolean(submitting)} onClick={() => void finish(a.id)}>
+                      {submitting === a.id ? "Submitting…" : "Submit and view report"}
+                    </button>
                   ) : (
                     <Link to={"/assessment/" + a.id}>Resume</Link>
                   )}
@@ -73,6 +91,7 @@ export function AttemptList({
                     </button>
                   )}
                 </div>
+                {failed === a.id && <p role="alert">Could not submit this assessment. Try again.</p>}
               </td>
             </tr>
           ))}
@@ -100,7 +119,7 @@ export default function History() {
       <Head
         label="STUDY"
         title="Test history"
-        description="Resume an assessment, revisit a report or try a paper again."
+        description="Resume untimed practice, revisit a report or try a paper again."
       />
       <div className="filters">
         <label>

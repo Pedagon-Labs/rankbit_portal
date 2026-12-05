@@ -87,7 +87,7 @@ export default function Overview() {
   const attempts = profile.attempts;
   const rows = rowsOf(attempts);
   const all = summarize(rows);
-  const recent = attempts.find((a) => !a.finished);
+  const recent = attempts.find((a) => !a.finished && typeof a.deadline !== "number");
   const stats = [
     ["Questions attempted", all.attempted, Target],
     ["Overall accuracy", all.graded ? all.accuracy + "%" : "—", Activity],

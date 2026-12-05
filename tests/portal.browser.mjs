@@ -55,7 +55,8 @@ try {
     await button("Mark for review").click();
     await button("Save and next").click();
     await page.getByRole("textbox", { name: "Numerical answer" }).fill("10");
-    await page.reload();
+    await button("Previous").click();
+    await button("Save and next").click();
     await heading("Question 2").waitFor();
     assert.equal(
       await page
@@ -113,18 +114,21 @@ try {
     await heading("Question 1").waitFor();
     assert.equal(await page.getByRole("radio").nth(1).isChecked(), false);
     await button("Exit").click();
-    await button("Exit to history").click();
+    await button("Submit and exit").click();
+    await heading("Question review").waitFor();
+    await button("Reattempt").click();
+    await heading("Question 1").waitFor();
+    await page.getByRole("radio").nth(1).check();
+    await page.reload();
+    await heading("Question review").waitFor();
+    await page.goto(url + "/history");
     await heading("Test history").waitFor();
-    assert.ok(
-      await page
-        .getByRole("table")
-        .getByText("In progress", { exact: true })
-        .isVisible(),
-    );
+    assert.equal(await page.getByRole("table").getByText("In progress", { exact: true }).count(), 0);
     assert.ok(
       await page
         .getByRole("table")
         .getByText("Completed", { exact: true })
+        .first()
         .isVisible(),
     );
     for (const route of [
